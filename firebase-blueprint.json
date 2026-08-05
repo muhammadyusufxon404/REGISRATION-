@@ -1,0 +1,63 @@
+{
+  "entities": {
+    "Student": {
+      "title": "Student",
+      "description": "Student registration record for MAGISTR CRM",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The unique document and student identifier, e.g., STD-1001"
+        },
+        "name": {
+          "type": "string",
+          "description": "Ism-familya"
+        },
+        "age": {
+          "type": "number",
+          "description": "Yosh"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Telefon 1"
+        },
+        "phone2": {
+          "type": "string",
+          "description": "Telefon 2"
+        },
+        "subject": {
+          "type": "string",
+          "description": "Fan"
+        },
+        "teacher": {
+          "type": "string",
+          "description": "Ustoz"
+        },
+        "group": {
+          "type": "string",
+          "description": "Guruh"
+        },
+        "regDate": {
+          "type": "string",
+          "format": "date",
+          "description": "Kelish kuni (YYYY-MM-DD)"
+        },
+        "status": {
+          "type": "string",
+          "description": "Status: 🟡 Yangi murojaat, 🟠 Sinov darsiga keldi, 🟢 O‘qishga qoldi, 🔴 Rad etdi, ⚪️ Keyinroq keladi"
+        },
+        "comment": {
+          "type": "string",
+          "description": "Sharh/Izoh"
+        }
+      },
+      "required": ["id", "name", "phone", "age", "subject", "teacher", "group", "regDate", "status"]
+    }
+  },
+  "firestore": {
+    "students/{studentId}": {
+      "schema": "Student",
+      "description": "Primary student registration records of MAGISTR CRM"
+    }
+  }
+}

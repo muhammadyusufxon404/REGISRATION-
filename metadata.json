@@ -1,0 +1,6 @@
+{
+  "name": "MAGISTR CRM",
+  "description": "Talabalarni yangi o'quv yili uchun ro'yxatga olish, Excel katakchalari ko'rinishida tahrirlash, hamda tezkor Excel import/export imkoniyatiga ega zamonaviy jadval tizimi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

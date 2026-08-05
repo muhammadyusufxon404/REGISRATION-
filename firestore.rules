@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Catch-all deny to enforce zero-trust outside explicitly mapped routes
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Security & Data integrity primitives
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'name'])
+        && data.id is string && data.id.size() <= 64
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200;
+    }
+
+    // Primary students collection rules
+    match /students/{studentId} {
+      allow get, list: if true;
+      allow create: if isValidId(studentId) && isValidStudent(incoming());
+      allow update: if isValidId(studentId) && isValidStudent(incoming());
+      allow delete: if isValidId(studentId);
+    }
+
+    // Reminders collection rules
+    match /reminders/{reminderId} {
+      allow get, list: if true;
+      allow create, update, delete: if isValidId(reminderId);
+    }
+  }
+}
