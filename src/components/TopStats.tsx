@@ -10,9 +10,6 @@ interface TopStatsProps {
   students: Student[];
   selectedStatusFilter: string;
   onSelectStatusFilter: (status: string) => void;
-  activeRemindersCount: number;
-  showReminders: boolean;
-  onToggleReminders: () => void;
   onExportWeeklyStats: () => void;
   onExportAllStudents: () => void;
   onClearAllData: () => void;
@@ -22,9 +19,6 @@ export default function TopStats({
   students,
   selectedStatusFilter,
   onSelectStatusFilter,
-  activeRemindersCount,
-  showReminders,
-  onToggleReminders,
   onExportWeeklyStats,
   onExportAllStudents,
   onClearAllData
@@ -164,23 +158,6 @@ export default function TopStats({
           >
             <Download className="w-3.5 h-3.5" />
             <span>Barcha Baza</span>
-          </button>
-
-          {/* Eslamalar */}
-          <button
-            onClick={onToggleReminders}
-            className={`btn flex items-center gap-1.5 ${
-              showReminders ? 'bg-amber-50 text-amber-700 border-amber-200' : ''
-            }`}
-            id="btn-toggle-reminders-panel"
-          >
-            <Bell className={`w-3.5 h-3.5 ${activeRemindersCount > 0 ? 'text-amber-500 animate-bounce' : ''}`} />
-            <span>Eslamalar</span>
-            {activeRemindersCount > 0 && (
-              <span className="pill pill-blue font-bold">
-                {activeRemindersCount}
-              </span>
-            )}
           </button>
 
           {/* Ma'lumotlarni tozalash tugmasi */}

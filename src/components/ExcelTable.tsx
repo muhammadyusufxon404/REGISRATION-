@@ -492,8 +492,8 @@ export default function ExcelTable({
       </div>
 
       {/* Main Excel Table Engine */}
-      <div className="overflow-x-auto w-full select-text max-h-[580px]">
-        <table className="w-full border-collapse text-left text-sm text-slate-700 min-w-[1250px]">
+      <div className="overflow-x-auto overflow-y-auto max-h-[600px] w-full select-text border-b border-slate-200">
+        <table className="w-full border-collapse text-left text-sm text-slate-700 min-w-[1450px]">
           <thead>
             <tr className="bg-slate-100 text-slate-600 border-b border-slate-200 font-medium select-none sticky top-0 z-10 text-xs tracking-wider">
               
@@ -617,6 +617,18 @@ export default function ExcelTable({
                 </button>
               </th>
 
+              {/* 11. Izoh */}
+              <th className="px-3 py-3 border-r border-slate-200 w-[180px]">
+                <button
+                  type="button"
+                  onClick={() => handleSort('comment')}
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                >
+                  <span className="flex items-center gap-1"><Info className="w-3.5 h-3.5 text-slate-400" /> IZOH</span>
+                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                </button>
+              </th>
+
               <th className="px-3 py-3 text-center w-[90px]">AMAL</th>
             </tr>
           </thead>
@@ -624,7 +636,7 @@ export default function ExcelTable({
           <tbody className="divide-y divide-slate-150">
             {filteredAndSortedStudents.length === 0 ? (
               <tr>
-                <td colSpan={11} className="px-4 py-16 text-center text-slate-400 bg-white select-none">
+                <td colSpan={12} className="px-4 py-16 text-center text-slate-400 bg-white select-none">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <BookOpen className="w-10 h-10 text-slate-300" />
                     <p className="font-semibold text-slate-600">O'quvchi topilmadi</p>
@@ -907,6 +919,35 @@ export default function ExcelTable({
                       {renderStatusBadge(student)}
                     </td>
 
+                    {/* 11. IZOH / SHARH */}
+                    <td 
+                      onDoubleClick={() => handleCellDoubleClick(student.id, 'comment', student.comment)}
+                      className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
+                        editableCell?.studentId === student.id && editableCell?.field === 'comment' 
+                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                          : 'hover:bg-slate-50/50'
+                      }`}
+                      title="Ikki marta bosing: izohni tahrirlash"
+                    >
+                      {editableCell?.studentId === student.id && editableCell?.field === 'comment' ? (
+                        <input
+                          ref={editInputRef}
+                          value={editValue}
+                          onChange={(e) => setEditValue(e.target.value)}
+                          onBlur={handleSaveCell}
+                          onKeyDown={handleKeyDown}
+                          className="w-full text-xs bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-medium"
+                        />
+                      ) : (
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs text-slate-600 truncate max-w-[170px]" title={student.comment || "—"}>
+                            {student.comment || "—"}
+                          </span>
+                          <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition shrink-0" />
+                        </div>
+                      )}
+                    </td>
+
                     {/* ACTIONS */}
                     <td className="px-2 py-2.5 text-center select-none">
                       <div className="flex items-center justify-center gap-1">
@@ -919,7 +960,11 @@ export default function ExcelTable({
                           <Eye className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={() => onDeleteStudent(student.id)}
+                          onClick={() => {
+                            if (window.confirm(`${student.name} ma'lumotlarini o'chirishni tasdiqlaysizmi?`)) {
+                              onDeleteStudent(student.id);
+                            }
+                          }}
                           className="p-1.5 hover:bg-rose-50 text-rose-500 hover:text-rose-700 rounded transition"
                           title="O'chirish"
                           id={`delete-btn-${student.id}`}

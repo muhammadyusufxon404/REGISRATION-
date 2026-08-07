@@ -80,16 +80,9 @@ export default function App() {
         list.push(docSnap.data() as Student);
       });
       
-      const isCleared = localStorage.getItem('magistr_crm_cleared') === 'true';
-
-      if (list.length === 0 && loading && !isCleared) {
-        // If live Firestore is empty and not manually cleared, seed it with INITIAL_STUDENTS
-        seedInitialData();
-      } else {
-        setStudents(list);
-        setLoading(false);
-        setDbStatus('online');
-      }
+      setStudents(list);
+      setLoading(false);
+      setDbStatus('online');
     }, (error) => {
       console.error("Firestore real-time subscription error: ", error);
       setDbStatus('offline');
@@ -97,7 +90,7 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, [loading]);
+  }, []);
 
   // Load and listen to Firestore real-time updates for Reminders
   useEffect(() => {
@@ -105,16 +98,22 @@ export default function App() {
     const unsubscribe = onSnapshot(colRef, (snapshot) => {
       const list: Reminder[] = [];
       snapshot.forEach((docSnap) => {
-        list.push(docSnap.data() as Reminder);
+        const data = docSnap.data() as Reminder;
+        // Automatically purge any legacy demo/sample reminders from Firestore
+        if (
+          docSnap.id.startsWith('rem-') ||
+          data.id?.startsWith('rem-') ||
+          data.studentName === 'Jasurbek Alimov' ||
+          data.studentName === 'Malika Sharipova' ||
+          data.studentName === 'Sardor Komilov'
+        ) {
+          deleteDoc(doc(db, 'reminders', docSnap.id)).catch(() => {});
+        } else {
+          list.push(data);
+        }
       });
       
-      const isCleared = localStorage.getItem('magistr_crm_cleared') === 'true';
-
-      if (list.length === 0 && !isCleared) {
-        seedInitialReminders();
-      } else {
-        setReminders(list);
-      }
+      setReminders(list);
     }, (error) => {
       console.error("Firestore reminders subscription error: ", error);
     });
@@ -289,10 +288,14 @@ export default function App() {
     }
   };
 
-  const handleDeleteStudent = (id: string) => {
-    const found = students.find(s => s.id === id);
-    if (found) {
-      setStudentToDelete(found);
+  const handleDeleteStudent = async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'students', id));
+      if (studentToDelete && studentToDelete.id === id) {
+        setStudentToDelete(null);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `students/${id}`);
     }
   };
 
@@ -334,10 +337,15 @@ export default function App() {
       const id = `REM-${Date.now()}`;
       const newRem: Reminder = {
         ...remData,
+        studentName: remData.studentName || '',
         id,
         createdAt: new Date().toISOString().split('T')[0]
       };
-      await setDoc(doc(db, 'reminders', id), newRem);
+      // Clean undefined fields for Firestore
+      const cleanRem = Object.fromEntries(
+        Object.entries(newRem).filter(([_, v]) => v !== undefined)
+      );
+      await setDoc(doc(db, 'reminders', id), cleanRem);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, 'reminders');
     }
@@ -345,7 +353,25 @@ export default function App() {
 
   const handleToggleReminder = async (id: string, completed: boolean) => {
     try {
-      await updateDoc(doc(db, 'reminders', id), { completed });
+      const existing = reminders.find(r => r.id === id);
+      if (existing) {
+        await updateDoc(doc(db, 'reminders', id), { completed });
+      } else if (id.startsWith('student-auto-')) {
+        const studentId = id.replace('student-auto-', '');
+        const student = students.find(s => s.id === studentId);
+        if (student) {
+          const autoRem: Reminder = {
+            id,
+            title: `[Registratsiya] Kelishi/bog'lanishi kerak: ${student.name} - ${student.subject || 'Fan'} (${student.phone})`,
+            studentName: student.name,
+            dueDate: student.regDate || new Date().toISOString().split('T')[0],
+            priority: student.status === '🟡 Yangi murojaat' ? 'yuqori' : 'orta',
+            completed,
+            createdAt: new Date().toISOString().split('T')[0]
+          };
+          await setDoc(doc(db, 'reminders', id), autoRem);
+        }
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `reminders/${id}`);
     }
@@ -353,9 +379,36 @@ export default function App() {
 
   const handleDeleteReminder = async (id: string) => {
     try {
-      await deleteDoc(doc(db, 'reminders', id));
+      setReminders((prev) => prev.filter((r) => r.id !== id));
+      if (id.startsWith('student-auto-')) {
+        await setDoc(doc(doc(db, 'reminders', id).parent, id), {
+          id,
+          title: 'DELETED',
+          dueDate: '1970-01-01',
+          completed: true,
+          isDeleted: true,
+          createdAt: new Date().toISOString().split('T')[0]
+        });
+      } else {
+        await deleteDoc(doc(db, 'reminders', id));
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `reminders/${id}`);
+    }
+  };
+
+  const handleClearAllReminders = async () => {
+    try {
+      const remSnap = await getDocs(collection(db, 'reminders'));
+      if (!remSnap.empty) {
+        const batch = writeBatch(db);
+        remSnap.docs.forEach((r) => batch.delete(r.ref));
+        await batch.commit();
+      }
+      setReminders([]);
+    } catch (error) {
+      console.error("Error clearing all reminders: ", error);
+      handleFirestoreError(error, OperationType.DELETE, 'clear_all_reminders');
     }
   };
 
@@ -384,109 +437,124 @@ export default function App() {
     setShowStudentModal(false);
   };
 
-  const activeRemindersCount = reminders.filter(r => !r.completed).length;
+  // Helper for date normalization
+  const normalizeDateStr = (dateStr?: string) => {
+    if (!dateStr) return '';
+    const trimmed = dateStr.trim();
+    if (trimmed.includes('.')) {
+      const parts = trimmed.split('.');
+      if (parts.length === 3) {
+        const day = parts[0].padStart(2, '0');
+        const month = parts[1].padStart(2, '0');
+        const year = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+        return `${year}-${month}-${day}`;
+      }
+    }
+    return trimmed.split('T')[0];
+  };
+
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  const activeManualCount = reminders.filter(r => !r.completed && !(r as any).isDeleted && r.title !== 'DELETED').length;
+  const activeStudentCount = students.filter(s => {
+    const autoId = `student-auto-${s.id}`;
+    const override = reminders.find(r => r.id === autoId);
+    if (override) {
+      return !override.completed && !(override as any).isDeleted && override.title !== 'DELETED';
+    }
+    const isCompleted = s.status === '🟢 O‘qishga qoldi' || s.status === '🔴 Rad etdi';
+    const formattedRegDate = normalizeDateStr(s.regDate);
+    return !isCompleted && Boolean(formattedRegDate);
+  }).length;
+
+  const activeRemindersCount = activeManualCount + activeStudentCount;
 
   return (
-    <div className="min-h-screen bg-[#F8F9FC] text-[#0F172A] flex flex-col md:flex-row font-sans select-text">
+    <div className="min-h-screen bg-[#F8F9FC] text-[#0F172A] flex flex-col font-sans select-text">
       
-      {/* Sidebar Navigation */}
-      <aside className="w-full md:w-[260px] bg-white border-b md:border-b-0 md:border-r border-slate-200 p-4 flex flex-col shrink-0 shadow-xs">
-        <div className="font-bold tracking-tight text-lg mb-6 flex items-center gap-2.5 text-slate-900">
-          <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shadow-2xs">
-            <BookOpen className="w-4.5 h-4.5" />
-          </div>
-          <span className="font-mono text-base tracking-wider font-extrabold text-slate-900">MAGISTR CRM</span>
-        </div>
-
-        <nav className="space-y-1.5">
-          <button
-            onClick={() => setActiveMainTab('murojaatlar')}
-            className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-              activeMainTab === 'murojaatlar'
-                ? 'bg-blue-50 text-blue-600 font-bold border border-blue-200 shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-            id="nav-murojaatlar"
-          >
-            <div className="flex items-center gap-2.5">
-              <FileSpreadsheet className="w-4 h-4 text-blue-600" />
-              <span>Murojaatlar</span>
-            </div>
-            <span className="pill pill-blue">{students.length}</span>
-          </button>
-
-          <button
-            onClick={() => setActiveMainTab('eslatmalar')}
-            className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-              activeMainTab === 'eslatmalar'
-                ? 'bg-blue-50 text-blue-600 font-bold border border-blue-200 shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-            id="nav-eslatmalar"
-          >
-            <div className="flex items-center gap-2.5">
-              <Bell className={`w-4 h-4 ${activeRemindersCount > 0 ? 'text-amber-500 animate-bounce' : 'text-slate-500'}`} />
-              <span>Eslatmalar</span>
-            </div>
-            <span className={`pill ${activeRemindersCount > 0 ? 'bg-amber-50 text-amber-600 border border-amber-200' : 'pill-blue'}`}>
-              {activeRemindersCount}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setShowStudentModal(true)}
-            className="w-full px-3 py-2.5 mt-3 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition flex items-center gap-2 justify-center cursor-pointer shadow-xs"
-            id="btn-sidebar-add-student"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>+ Yangi Murojaat</span>
-          </button>
-        </nav>
-
-        <div className="mt-auto pt-6 border-t border-slate-200 space-y-2 hidden md:block">
-          <div className="meta mb-1 text-slate-400">Xizmatlar & Admin</div>
-          {isAdminLoggedIn ? (
-            <button
-              onClick={() => setShowAdminPanelModal(true)}
-              className="w-full px-3 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
-              id="btn-sidebar-admin-panel"
-            >
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Admin: magistr</span>
-              </div>
-              <span className="text-[10px] text-emerald-700 font-bold font-mono">FAOL</span>
-            </button>
-          ) : (
-            <button
-              onClick={() => setShowAdminLoginModal(true)}
-              className="w-full px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-2 hover:bg-slate-100 transition shadow-2xs cursor-pointer"
-              id="btn-sidebar-admin-login"
-            >
-              <Lock className="w-4 h-4 text-slate-500" />
-              <span>Admin Kirish</span>
-            </button>
-          )}
-        </div>
-      </aside>
-
       {/* Main Viewport Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         
-        {/* Top Bar Header */}
-        <header className="px-4 md:px-6 py-3 border-b border-slate-200 bg-white/90 backdrop-blur-md flex flex-wrap justify-between items-center gap-3">
-          <div className="flex items-center gap-3">
-            <span className="meta text-slate-800 font-bold">
-              {isAdminLoggedIn ? "Administrator: magistr" : "Mehmon rejimi (O'qish)"}
-            </span>
-            <span className="text-slate-300 hidden sm:inline">•</span>
-            <span className="meta hidden sm:inline text-slate-500">
-              O'quvchilarni ro'yxatga olish va monitoring tizimi
-            </span>
+        {/* Top Header Bar */}
+        <header className="px-4 md:px-6 py-3 border-b border-slate-200 bg-white/95 backdrop-blur-md flex flex-wrap justify-between items-center gap-4 sticky top-0 z-20 shadow-2xs">
+          
+          {/* Left Side: Brand & Main Navigation Tabs */}
+          <div className="flex flex-wrap items-center gap-3 md:gap-5">
+            {/* Brand Logo */}
+            <div className="font-bold tracking-tight text-lg flex items-center gap-2 text-slate-900 pr-3 border-r border-slate-200">
+              <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shadow-2xs">
+                <BookOpen className="w-4.5 h-4.5" />
+              </div>
+              <span className="font-mono text-base tracking-wider font-extrabold text-slate-900">MAGISTR CRM</span>
+            </div>
+
+            {/* Nav Tabs */}
+            <nav className="flex items-center gap-2">
+              <button
+                onClick={() => setActiveMainTab('murojaatlar')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+                  activeMainTab === 'murojaatlar'
+                    ? 'bg-blue-50 text-blue-600 font-bold border border-blue-200 shadow-2xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+                id="nav-murojaatlar"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-blue-600" />
+                <span>Murojaatlar</span>
+                <span className="pill pill-blue">{students.length}</span>
+              </button>
+
+              <button
+                onClick={() => setActiveMainTab('eslatmalar')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+                  activeMainTab === 'eslatmalar'
+                    ? 'bg-blue-50 text-blue-600 font-bold border border-blue-200 shadow-2xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+                id="nav-eslatmalar"
+              >
+                <Bell className={`w-4 h-4 ${activeRemindersCount > 0 ? 'text-amber-500 animate-bounce' : 'text-slate-500'}`} />
+                <span>Eslatmalar</span>
+                <span className={`pill ${activeRemindersCount > 0 ? 'bg-amber-50 text-amber-600 border border-amber-200' : 'pill-blue'}`}>
+                  {activeRemindersCount}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setShowStudentModal(true)}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition flex items-center gap-1.5 cursor-pointer shadow-xs ml-1"
+                id="btn-sidebar-add-student"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>+ Yangi Murojaat</span>
+              </button>
+            </nav>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="meta bg-slate-100 px-3 py-1 rounded-lg border border-slate-200 text-slate-700 font-mono font-semibold">
+          {/* Right Side: Admin Status, Clock & Connection Status */}
+          <div className="flex flex-wrap items-center gap-3">
+            {isAdminLoggedIn ? (
+              <button
+                onClick={() => setShowAdminPanelModal(true)}
+                className="px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
+                id="btn-sidebar-admin-panel"
+              >
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <span>Admin: magistr</span>
+                <span className="text-[10px] text-emerald-700 font-bold font-mono bg-emerald-100 px-1.5 py-0.5 rounded-md">FAOL</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => setShowAdminLoginModal(true)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-1.5 hover:bg-slate-100 transition shadow-2xs cursor-pointer"
+                id="btn-sidebar-admin-login"
+              >
+                <Lock className="w-3.5 h-3.5 text-slate-500" />
+                <span>Admin Kirish</span>
+              </button>
+            )}
+
+            <div className="meta bg-slate-100 px-3 py-1 rounded-lg border border-slate-200 text-slate-700 font-mono font-semibold hidden sm:block">
               {currentTime || "14:39:20 | 2026 M07 31"}
             </div>
             
@@ -506,6 +574,7 @@ export default function App() {
                 onAddReminder={handleAddReminder}
                 onToggleReminder={handleToggleReminder}
                 onDeleteReminder={handleDeleteReminder}
+                onClearAllReminders={handleClearAllReminders}
                 onClose={() => setActiveMainTab('murojaatlar')}
                 isFullPage={true}
               />
@@ -518,29 +587,11 @@ export default function App() {
                   students={students}
                   selectedStatusFilter={selectedStatusFilter}
                   onSelectStatusFilter={setSelectedStatusFilter}
-                  activeRemindersCount={activeRemindersCount}
-                  showReminders={showRemindersPanel}
-                  onToggleReminders={() => setActiveMainTab('eslatmalar')}
                   onExportWeeklyStats={handleExportWeeklyStats}
                   onExportAllStudents={handleExportAllStudents}
                   onClearAllData={() => setShowClearModal(true)}
                 />
               </section>
-
-              {/* Reminders Collapsible Panel */}
-              {showRemindersPanel && (
-                <section className="animate-fade-in">
-                  <RemindersSection 
-                    reminders={reminders}
-                    students={students}
-                    onAddReminder={handleAddReminder}
-                    onToggleReminder={handleToggleReminder}
-                    onDeleteReminder={handleDeleteReminder}
-                    onClose={() => setShowRemindersPanel(false)}
-                    isFullPage={false}
-                  />
-                </section>
-              )}
 
               {/* Core Spreadsheet Table */}
               <section className="animate-fade-in">

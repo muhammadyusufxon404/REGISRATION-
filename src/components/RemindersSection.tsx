@@ -11,6 +11,7 @@ interface RemindersSectionProps {
   onAddReminder: (reminder: Omit<Reminder, 'id' | 'createdAt'>) => void;
   onToggleReminder: (id: string, completed: boolean) => void;
   onDeleteReminder: (id: string) => void;
+  onClearAllReminders?: () => void;
   onClose?: () => void;
   isFullPage?: boolean;
 }
@@ -21,6 +22,7 @@ export default function RemindersSection({
   onAddReminder,
   onToggleReminder,
   onDeleteReminder,
+  onClearAllReminders,
   onClose,
   isFullPage = false
 }: RemindersSectionProps) {
@@ -37,6 +39,21 @@ export default function RemindersSection({
 
   const todayStr = new Date().toISOString().split('T')[0];
 
+  const normalizeDateStr = (dateStr?: string) => {
+    if (!dateStr) return '';
+    const trimmed = dateStr.trim();
+    if (trimmed.includes('.')) {
+      const parts = trimmed.split('.');
+      if (parts.length === 3) {
+        const day = parts[0].padStart(2, '0');
+        const month = parts[1].padStart(2, '0');
+        const year = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+        return `${year}-${month}-${day}`;
+      }
+    }
+    return trimmed.split('T')[0];
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -46,7 +63,7 @@ export default function RemindersSection({
 
     onAddReminder({
       title: title.trim(),
-      studentName: studentName.trim() || undefined,
+      studentName: studentName.trim() || '',
       dueDate,
       priority,
       completed: false
@@ -57,13 +74,46 @@ export default function RemindersSection({
     if (!isFullPage) setShowAddForm(false);
   };
 
-  // Stats calculation
-  const pendingCount = reminders.filter(r => !r.completed).length;
-  const completedCount = reminders.filter(r => r.completed).length;
-  const todayCount = reminders.filter(r => !r.completed && r.dueDate === todayStr).length;
-  const overdueCount = reminders.filter(r => !r.completed && r.dueDate < todayStr).length;
+  // Filter out deleted items from Firestore reminders
+  const activeFirestoreReminders = reminders.filter(r => !(r as any).isDeleted && r.title !== 'DELETED');
 
-  const filteredReminders = reminders.filter(r => {
+  // Auto-generate reminders for students registered in CRM
+  const studentAutoReminders: Reminder[] = (students || [])
+    .filter(s => Boolean(s.regDate))
+    .map(s => {
+      const autoId = `student-auto-${s.id}`;
+      // If user toggled or edited or deleted this auto reminder in Firestore, prefer the explicit record
+      const existingInFirestore = activeFirestoreReminders.find(r => r.id === autoId);
+      if (existingInFirestore) {
+        return null;
+      }
+
+      const formattedRegDate = normalizeDateStr(s.regDate);
+      const isCompleted = s.status === '🟢 O‘qishga qoldi' || s.status === '🔴 Rad etdi';
+
+      const autoRem: Reminder = {
+        id: autoId,
+        title: `[Registratsiya] Kelishi/bog'lanishi kerak: ${s.name} - ${s.subject || 'Fan'} (${s.phone})`,
+        studentName: s.name,
+        dueDate: formattedRegDate || todayStr,
+        priority: (s.status === '🟡 Yangi murojaat' ? 'yuqori' : 'orta') as 'yuqori' | 'orta' | 'past',
+        completed: isCompleted,
+        createdAt: formattedRegDate || todayStr,
+      };
+      return autoRem;
+    })
+    .filter((r): r is Reminder => Boolean(r));
+
+  // Combine custom reminders and auto-generated student registration reminders
+  const allReminders = [...activeFirestoreReminders, ...studentAutoReminders];
+
+  // Stats calculation
+  const pendingCount = allReminders.filter(r => !r.completed).length;
+  const completedCount = allReminders.filter(r => r.completed).length;
+  const todayCount = allReminders.filter(r => !r.completed && r.dueDate === todayStr).length;
+  const overdueCount = allReminders.filter(r => !r.completed && r.dueDate < todayStr).length;
+
+  const filteredReminders = allReminders.filter(r => {
     // Status filter
     if (filter === 'pending' && r.completed) return false;
     if (filter === 'completed' && !r.completed) return false;
@@ -111,6 +161,21 @@ export default function RemindersSection({
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+          {reminders.length > 0 && onClearAllReminders && (
+            <button
+              onClick={() => {
+                if (window.confirm("Barcha eslatmalarni to'liq o'chirib tashlamoqchimisiz?")) {
+                  onClearAllReminders();
+                }
+              }}
+              className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+              id="btn-clear-all-reminders"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+              <span>Barchasini o'chirish</span>
+            </button>
+          )}
+
           <button
             onClick={() => setShowAddForm(!showAddForm)}
             className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-xs"
