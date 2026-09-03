@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
-import { Student, Reminder } from '../types';
+import React, { useState, useEffect } from 'react';
+import { Student, Reminder, Branch, SuperAdminConfig, DEFAULT_BRANCH_ID } from '../types';
 import { 
   ShieldCheck, Lock, User, KeyRound, LogOut, Trash2, RefreshCw, 
   FileSpreadsheet, Users, BookOpen, GraduationCap, CheckCircle2, 
-  X, AlertTriangle, Eye, EyeOff, Sparkles, Database, Activity
+  X, AlertTriangle, Eye, EyeOff, Sparkles, Database, Activity,
+  Building2, Plus, Edit2, ArrowRight, Save
 } from 'lucide-react';
 
 interface AdminPanelProps {
   students: Student[];
   reminders: Reminder[];
+  branches?: Branch[];
+  adminConfig?: SuperAdminConfig;
   isAdminLoggedIn: boolean;
   onLogin: (user: string, pass: string) => boolean;
   onLogout: () => void;
@@ -17,6 +20,12 @@ interface AdminPanelProps {
   onExportWeeklyStats: () => void;
   onExportAllStudents: () => void;
   dbStatus: 'connecting' | 'online' | 'offline';
+  onAddBranch?: (branchData: Omit<Branch, 'id' | 'createdAt'>) => Promise<boolean>;
+  onUpdateBranch?: (id: string, branchData: Partial<Branch>) => Promise<boolean>;
+  onDeleteBranch?: (id: string) => Promise<boolean>;
+  onSelectBranchFilter?: (branchId: string) => void;
+  onMigrateLegacyData?: () => Promise<{ updatedStudents: number; updatedReminders: number }>;
+  onUpdateAdminConfig?: (newConfig: SuperAdminConfig) => Promise<boolean>;
 }
 
 export function AdminLoginModal({
@@ -28,7 +37,7 @@ export function AdminLoginModal({
   onClose: () => void;
   onLoginSuccess: (user: string, pass: string) => boolean;
 }) {
-  const [username, setUsername] = useState('magistr');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -44,7 +53,7 @@ export function AdminLoginModal({
       setPassword('');
       onClose();
     } else {
-      setErrorMsg("Login yoki parol noto'g'ri! (Login: magistr, Parol: 7777)");
+      setErrorMsg("Login yoki parol noto'g'ri! Iltimos, tekshirib qayta kiriting.");
     }
   };
 
@@ -144,16 +153,146 @@ export function AdminPanelModal({
   onClose,
   students,
   reminders,
+  branches = [],
+  adminConfig,
   onLogout,
   onClearAllData,
   onRestoreSampleData,
   onExportWeeklyStats,
   onExportAllStudents,
-  dbStatus
+  dbStatus,
+  onAddBranch,
+  onUpdateBranch,
+  onDeleteBranch,
+  onSelectBranchFilter,
+  onMigrateLegacyData,
+  onUpdateAdminConfig
 }: AdminPanelProps & { isOpen: boolean; onClose: () => void }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'academics' | 'system'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'academics' | 'branches' | 'security' | 'system'>('overview');
+  const [showAddBranch, setShowAddBranch] = useState(false);
+  const [newBranchName, setNewBranchName] = useState('');
+  const [newBranchUser, setNewBranchUser] = useState('');
+  const [newBranchPass, setNewBranchPass] = useState('');
+  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
+  const [migrationMsg, setMigrationMsg] = useState('');
+
+  // Super Admin security state
+  const currentAdminUser = adminConfig?.username || 'magistr';
+  const currentAdminPass = adminConfig?.password || '7777';
+
+  const [adminUsernameInput, setAdminUsernameInput] = useState(currentAdminUser);
+  const [adminCurrentPassInput, setAdminCurrentPassInput] = useState('');
+  const [adminNewPassInput, setAdminNewPassInput] = useState('');
+  const [adminConfirmPassInput, setAdminConfirmPassInput] = useState('');
+  const [showCurrentPass, setShowCurrentPass] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [showConfirmPass, setShowConfirmPass] = useState(false);
+  const [securityStatusMsg, setSecurityStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isSavingSecurity, setIsSavingSecurity] = useState(false);
+
+  useEffect(() => {
+    if (adminConfig) {
+      setAdminUsernameInput(adminConfig.username);
+    }
+  }, [adminConfig]);
 
   if (!isOpen) return null;
+
+  const togglePass = (id: string) => {
+    setVisiblePasswords(prev => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleSaveSecurity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSecurityStatusMsg(null);
+
+    const cleanUser = adminUsernameInput.trim().toLowerCase();
+    if (!cleanUser) {
+      setSecurityStatusMsg({ type: 'error', text: "Super Admin logini bo'sh bo'lishi mumkin emas!" });
+      return;
+    }
+
+    if (cleanUser.length < 3) {
+      setSecurityStatusMsg({ type: 'error', text: "Login kamida 3 ta belgidan iborat bo'lishi kerak!" });
+      return;
+    }
+
+    // Check if any branch already uses this username
+    const branchConflict = branches.some(b => b.username.toLowerCase() === cleanUser);
+    if (branchConflict) {
+      setSecurityStatusMsg({ type: 'error', text: "Bu login biron-bir filial tomonidan band qilingan! Boshqa login tanlang." });
+      return;
+    }
+
+    // Check current password for safety
+    if (adminCurrentPassInput.trim() !== currentAdminPass) {
+      setSecurityStatusMsg({ type: 'error', text: "Joriy parol noto'g'ri kiritildi! Iltimos, amaldagi parolingizni tekshiring." });
+      return;
+    }
+
+    if (!adminNewPassInput.trim()) {
+      setSecurityStatusMsg({ type: 'error', text: "Yangi parolni kiriting!" });
+      return;
+    }
+
+    if (adminNewPassInput.trim().length < 4) {
+      setSecurityStatusMsg({ type: 'error', text: "Yangi parol kamida 4 ta belgidan iborat bo'lishi kerak!" });
+      return;
+    }
+
+    if (adminNewPassInput.trim() !== adminConfirmPassInput.trim()) {
+      setSecurityStatusMsg({ type: 'error', text: "Yangi parol va tasdiqlash paroli bir xil emas!" });
+      return;
+    }
+
+    setIsSavingSecurity(true);
+    try {
+      if (onUpdateAdminConfig) {
+        const ok = await onUpdateAdminConfig({
+          username: cleanUser,
+          password: adminNewPassInput.trim(),
+          updatedAt: new Date().toISOString()
+        });
+        if (ok) {
+          setSecurityStatusMsg({
+            type: 'success',
+            text: `Super Admin login va paroli muvaffaqiyatli o'zgartirildi! Yangi login: "${cleanUser}". Keyingi safar yangi login va parol bilan kirasiz.`
+          });
+          setAdminCurrentPassInput('');
+          setAdminNewPassInput('');
+          setAdminConfirmPassInput('');
+        } else {
+          setSecurityStatusMsg({ type: 'error', text: "Ma'lumotlarni saqlashda xatolik yuz berdi. Qayta urinib ko'ring." });
+        }
+      }
+    } catch (err) {
+      setSecurityStatusMsg({ type: 'error', text: "Tizimda xatolik yuz berdi." });
+    } finally {
+      setIsSavingSecurity(false);
+    }
+  };
+
+  const handleCreateBranch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newBranchName.trim() || !newBranchUser.trim() || !newBranchPass.trim()) {
+      alert("Iltimos, filial nomi, login va parolini to'liq kiriting!");
+      return;
+    }
+    if (onAddBranch) {
+      const ok = await onAddBranch({
+        name: newBranchName.trim(),
+        username: newBranchUser.trim().toLowerCase(),
+        password: newBranchPass.trim(),
+        isActive: true
+      });
+      if (ok) {
+        setNewBranchName('');
+        setNewBranchUser('');
+        setNewBranchPass('');
+        setShowAddBranch(false);
+      }
+    }
+  };
 
   // Calculate academic stats
   const teacherStats: Record<string, number> = {};
@@ -185,7 +324,7 @@ export function AdminPanelModal({
               <div className="flex items-center gap-2">
                 <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">ADMIN PANEL</h2>
                 <span className="text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-emerald-400" /> magistr (Faol)
+                  <Sparkles className="w-3 h-3 text-emerald-400" /> {currentAdminUser} (Faol)
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5">Tizim boshqaruvi, statistika va ma'lumotlar nazorati</p>
@@ -238,6 +377,32 @@ export function AdminPanelModal({
           >
             <BookOpen className="w-4 h-4" />
             <span>Fanlar & Ustozlar Tahlili</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('branches')}
+            className={`py-3 px-4 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'branches'
+                ? 'border-indigo-600 text-indigo-700 bg-white shadow-xs rounded-t-xl'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+            id="tab-admin-branches"
+          >
+            <Building2 className="w-4 h-4" />
+            <span>Filiallar Boshqaruvi ({branches.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('security')}
+            className={`py-3 px-4 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'security'
+                ? 'border-indigo-600 text-indigo-700 bg-white shadow-xs rounded-t-xl'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+            id="tab-admin-security"
+          >
+            <KeyRound className="w-4 h-4" />
+            <span>Super Admin Sozlamalari (Login & Parol)</span>
           </button>
 
           <button
@@ -400,7 +565,401 @@ export function AdminPanelModal({
             </div>
           )}
 
-          {/* TAB 3: SYSTEM MANAGEMENT */}
+          {/* TAB 3: BRANCHES MANAGEMENT */}
+          {activeTab === 'branches' && (
+            <div className="space-y-6 animate-fade-in">
+              {/* Header & Quick Add */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-indigo-600" />
+                    <span>Filiallarni Boshqarish va Nazorat</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Har bir filial o'zining login va paroli bilan alohida ishlaydi
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => setShowAddBranch(!showAddBranch)}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
+                  id="btn-admin-add-branch-toggle"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{showAddBranch ? "Formani yopish" : "Yangi Filial Qo'shish"}</span>
+                </button>
+              </div>
+
+              {/* Add Branch Inline Form */}
+              {showAddBranch && (
+                <form onSubmit={handleCreateBranch} className="p-5 bg-indigo-50/50 border border-indigo-200 rounded-2xl space-y-4 animate-slide-up">
+                  <h4 className="text-xs font-black text-indigo-950 uppercase tracking-wider">
+                    Yangi Filial Ro'yxatdan O'tkazish
+                  </h4>
+                  
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Filial Nomi *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Masalan: Guliston 2-filial"
+                        value={newBranchName}
+                        onChange={(e) => setNewBranchName(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Login (kirish uchun) *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Masalan: guliston2"
+                        value={newBranchUser}
+                        onChange={(e) => setNewBranchUser(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Parol *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Masalan: 8888"
+                        value={newBranchPass}
+                        onChange={(e) => setNewBranchPass(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddBranch(false)}
+                      className="px-3.5 py-1.5 bg-slate-200 text-slate-700 text-xs font-bold rounded-xl hover:bg-slate-300 transition"
+                    >
+                      Bekor qilish
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 bg-indigo-600 text-white text-xs font-extrabold rounded-xl hover:bg-indigo-700 transition flex items-center gap-1 shadow-sm"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Filialni Saqlash</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Branches Cards */}
+              <div className="space-y-3">
+                {branches.map(branch => {
+                  const bStudents = students.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === branch.id);
+                  const isDefault = branch.id === DEFAULT_BRANCH_ID || branch.username === 'guliston1';
+                  const showP = visiblePasswords[branch.id] || false;
+
+                  return (
+                    <div
+                      key={branch.id}
+                      className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold shrink-0 ${
+                          branch.isActive 
+                            ? 'bg-indigo-50 text-indigo-600 border border-indigo-200' 
+                            : 'bg-slate-200 text-slate-500'
+                        }`}>
+                          <Building2 className="w-5 h-5" />
+                        </div>
+
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="text-sm font-black text-slate-900">{branch.name}</h4>
+                            {isDefault && (
+                              <span className="text-[10px] font-extrabold bg-blue-100 text-blue-700 px-2 py-0.5 rounded-md">
+                                ASOSIY FILIAL
+                              </span>
+                            )}
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              branch.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'
+                            }`}>
+                              {branch.isActive ? 'Faol' : 'Nofaol'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3 mt-1 text-xs text-slate-600 flex-wrap">
+                            <div className="bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-mono text-[11px]">
+                              Login: <strong className="text-slate-900">{branch.username}</strong>
+                            </div>
+
+                            <div className="bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-mono text-[11px] flex items-center gap-1">
+                              <span>Parol:</span>
+                              <strong className="text-slate-900">{showP ? branch.password : '••••••••'}</strong>
+                              <button
+                                type="button"
+                                onClick={() => togglePass(branch.id)}
+                                className="text-slate-400 hover:text-slate-600 ml-1"
+                              >
+                                {showP ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                              </button>
+                            </div>
+
+                            <div className="text-[11px] text-indigo-700 font-bold bg-indigo-50 px-2 py-0.5 rounded">
+                              {bStudents.length} ta o'quvchi
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 self-end sm:self-center">
+                        {onSelectBranchFilter && (
+                          <button
+                            onClick={() => {
+                              onSelectBranchFilter(branch.id);
+                              onClose();
+                            }}
+                            className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                          >
+                            <span>Filialga o'tish</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        {!isDefault && onDeleteBranch && (
+                          <button
+                            onClick={async () => {
+                              if (window.confirm(`Haqiqatan ham ${branch.name} filialini o'chirmoqchimisiz?`)) {
+                                await onDeleteBranch(branch.id);
+                              }
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
+                            title="O'chirish"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Data Migration to Guliston 1 */}
+              {onMigrateLegacyData && (
+                <div className="p-4 bg-slate-100 border border-slate-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h5 className="text-xs font-extrabold text-slate-900">
+                      Mavjud ma'lumotlarni Guliston 1-filialiga biriktirish
+                    </h5>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Barcha mavjud o'quvchilar va eslatmalarni rasmiy ravishda Guliston 1-filiali deb belgilash.
+                    </p>
+                    {migrationMsg && (
+                      <p className="text-xs text-emerald-700 font-bold mt-1">{migrationMsg}</p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await onMigrateLegacyData();
+                      setMigrationMsg(`Bajarildi: ${res.updatedStudents} ta o'quvchi biriktirildi.`);
+                    }}
+                    className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Hozir biriktirish</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB: SUPER ADMIN SECURITY & CREDENTIALS */}
+          {activeTab === 'security' && (
+            <div className="space-y-6 animate-fade-in max-w-2xl mx-auto">
+              
+              {/* Security Header Banner */}
+              <div className="p-5 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl shadow-md border border-slate-800">
+                <div className="flex items-start gap-3.5">
+                  <div className="p-3 bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 rounded-2xl shrink-0">
+                    <ShieldCheck className="w-6 h-6 text-indigo-400" />
+                  </div>
+                  <div>
+                    <h4 className="text-base font-extrabold tracking-tight text-white flex items-center gap-2">
+                      Super Admin Login va Parolini O'zgartirish
+                    </h4>
+                    <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                      Ushbu bo'limda Super Admin hisobingiz uchun yangi login va yangi parolni belgilashingiz mumkin.
+                      O'zgarishlar darhol Cloud Firestore bazasida saqlanadi va keyingi safar faqat yangi login va parol bilan tizimga kiriladi.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Status Notifications */}
+              {securityStatusMsg && (
+                <div className={`p-4 rounded-2xl border flex items-start gap-3 text-xs font-semibold ${
+                  securityStatusMsg.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-rose-50 text-rose-800 border-rose-200'
+                }`}>
+                  {securityStatusMsg.type === 'success' ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  )}
+                  <div className="flex-1 leading-relaxed">{securityStatusMsg.text}</div>
+                </div>
+              )}
+
+              {/* Form Card */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
+                <form onSubmit={handleSaveSecurity} className="space-y-5" id="form-superadmin-security">
+                  
+                  {/* Current Active Info */}
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
+                    <span className="text-slate-500">Hozirgi faol login:</span>
+                    <span className="font-mono font-black text-slate-900 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
+                      {currentAdminUser}
+                    </span>
+                  </div>
+
+                  {/* Field: Current Password */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Joriy Parolingiz</span>
+                      <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showCurrentPass ? 'text' : 'password'}
+                        required
+                        value={adminCurrentPassInput}
+                        onChange={(e) => setAdminCurrentPassInput(e.target.value)}
+                        placeholder="Amaldagi parolni kiriting (tasdiqlash uchun)"
+                        className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 transition"
+                        id="input-current-admin-pass"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCurrentPass(!showCurrentPass)}
+                        className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        {showCurrentPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-slate-400">Xavfsizlik maqsadida hozirgi parolingizni kiritishingiz lozim.</p>
+                  </div>
+
+                  <div className="border-t border-slate-100 my-2 pt-2"></div>
+
+                  {/* Field: New Username */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>Yangi Super Admin Logini</span>
+                      <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={adminUsernameInput}
+                      onChange={(e) => setAdminUsernameInput(e.target.value)}
+                      placeholder="Masalan: magistr yoki admin_crm"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 transition"
+                      id="input-new-admin-user"
+                    />
+                    <p className="text-[11px] text-slate-400">Kamida 3 ta belgi. Filial loginlari bilan bir xil bo'lmasligi lozim.</p>
+                  </div>
+
+                  {/* Field: New Password */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>Yangi Parol</span>
+                      <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showNewPass ? 'text' : 'password'}
+                        required
+                        value={adminNewPassInput}
+                        onChange={(e) => setAdminNewPassInput(e.target.value)}
+                        placeholder="Yangi parolni kiriting (kamida 4 ta belgi)"
+                        className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 transition"
+                        id="input-new-admin-pass"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPass(!showNewPass)}
+                        className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Field: Confirm New Password */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>Yangi Parolni Qayta Tasdiqlang</span>
+                      <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showConfirmPass ? 'text' : 'password'}
+                        required
+                        value={adminConfirmPassInput}
+                        onChange={(e) => setAdminConfirmPassInput(e.target.value)}
+                        placeholder="Yangi parolni qayta kiriting"
+                        className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 transition"
+                        id="input-confirm-admin-pass"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPass(!showConfirmPass)}
+                        className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        {showConfirmPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Submit Button */}
+                  <div className="pt-3">
+                    <button
+                      type="submit"
+                      disabled={isSavingSecurity}
+                      className="w-full py-3 px-5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-extrabold text-sm rounded-xl transition shadow-md shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer"
+                      id="btn-save-superadmin-security"
+                    >
+                      {isSavingSecurity ? (
+                        <>
+                          <RefreshCw className="w-4 h-4 animate-spin" />
+                          <span>Bazada saqlanmoqda...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save className="w-4 h-4" />
+                          <span>Login va Parolni Yangilash</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                </form>
+              </div>
+
+            </div>
+          )}
+
+          {/* TAB 4: SYSTEM MANAGEMENT */}
           {activeTab === 'system' && (
             <div className="space-y-6 animate-fade-in">
               
@@ -468,7 +1027,7 @@ export function AdminPanelModal({
         {/* Modal Footer */}
         <div className="p-4 bg-slate-100 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
           <span>MAGISTR CRM Admin Console v2.0</span>
-          <span>Kirish statusi: <strong>magistr</strong></span>
+          <span>Kirish statusi: <strong>{currentAdminUser}</strong></span>
         </div>
 
       </div>

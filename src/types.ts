@@ -13,6 +13,38 @@ export const STATUS_OPTIONS: StudentStatus[] = [
   '⚪️ Keyinroq keladi'
 ];
 
+export const DEFAULT_BRANCH_ID = 'guliston1';
+export const DEFAULT_BRANCH_NAME = 'Guliston 1-filial';
+
+export interface Branch {
+  id: string;          // e.g., 'guliston1', 'guliston2'
+  name: string;        // e.g., 'Guliston 1-filial'
+  username: string;    // e.g., 'guliston1'
+  password: string;    // e.g., '7777'
+  isActive: boolean;
+  createdAt: string;   // YYYY-MM-DD
+  address?: string;
+  phone?: string;
+}
+
+export interface SuperAdminConfig {
+  username: string;
+  password: string;
+  updatedAt?: string;
+}
+
+export const DEFAULT_ADMIN_CONFIG: SuperAdminConfig = {
+  username: 'magistr',
+  password: '7777'
+};
+
+export interface AuthSession {
+  role: 'superadmin' | 'branch';
+  username: string;
+  branchId?: string;
+  branchName?: string;
+}
+
 export interface Student {
   id: string;          // ID: STD-1001
   name: string;        // Ism-familya
@@ -25,6 +57,8 @@ export interface Student {
   regDate: string;     // Kelish kuni (YYYY-MM-DD)
   status: StudentStatus; // Status (tanlash orqali)
   comment?: string;    // Sharh / Izoh
+  branchId?: string;   // Filial ID (agar yo'q bo'lsa avtomatik guliston1)
+  branchName?: string; // Filial nomi
 
   // Backward-compatibility properties
   parentPhone?: string;
@@ -39,4 +73,5 @@ export interface Reminder {
   priority: 'yuqori' | 'orta' | 'past';
   completed: boolean;
   createdAt: string;
+  branchId?: string;   // Filial ID
 }

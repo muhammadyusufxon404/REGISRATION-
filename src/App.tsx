@@ -1,11 +1,17 @@
-import React, { useState, useEffect } from 'react';
-import { Student, StudentStatus, STATUS_OPTIONS, Reminder } from './types';
+import React, { useState, useEffect, useMemo } from 'react';
+import { 
+  Student, StudentStatus, STATUS_OPTIONS, Reminder, 
+  Branch, AuthSession, SuperAdminConfig, DEFAULT_BRANCH_ID, DEFAULT_BRANCH_NAME, DEFAULT_ADMIN_CONFIG
+} from './types';
 import { INITIAL_STUDENTS, INITIAL_REMINDERS } from './initialData';
 import ExcelTable from './components/ExcelTable';
 import TopStats from './components/TopStats';
 import RemindersSection from './components/RemindersSection';
+import BranchManagementModal from './components/BranchManagementModal';
+import AuthLoginModal from './components/AuthLoginModal';
 import { 
-  FileSpreadsheet, UserPlus, X, Calendar, User, Phone, Check, UserCheck, Clock, Trash2, Cloud, CloudOff, Loader2, BookOpen, GraduationCap, Tag, AlertTriangle, Download, RefreshCw, ShieldCheck, Lock, LogOut, Bell
+  FileSpreadsheet, UserPlus, X, Calendar, User, Phone, Check, UserCheck, Clock, Trash2, Cloud, CloudOff, Loader2, BookOpen, GraduationCap, Tag, AlertTriangle, Download, RefreshCw, ShieldCheck, Lock, LogOut, Bell,
+  Building2, ChevronDown, Sparkles
 } from 'lucide-react';
 import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -16,21 +22,83 @@ export default function App() {
   // Core Database synced with real-time Firestore
   const [students, setStudents] = useState<Student[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [dbStatus, setDbStatus] = useState<'connecting' | 'online' | 'offline'>('connecting');
 
+  // Branch & Multi-Tenant Session State
+  const [session, setSession] = useState<AuthSession | null>(() => {
+    try {
+      localStorage.removeItem('magistr_crm_session');
+      const stored = sessionStorage.getItem('magistr_crm_session');
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return null;
+  });
+
+  const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
+  const [showBranchModal, setShowBranchModal] = useState<boolean>(false);
+  const [selectedBranchFilter, setSelectedBranchFilter] = useState<string>('all');
+
   // Admin panel state & Auth
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
-    return sessionStorage.getItem('magistr_admin_logged_in') === 'true';
+    return session?.role === 'superadmin';
   });
   const [showAdminLoginModal, setShowAdminLoginModal] = useState<boolean>(false);
   const [showAdminPanelModal, setShowAdminPanelModal] = useState<boolean>(false);
 
-  // Admin login handler (Login: magistr, Password: 7777)
-  const handleAdminLogin = (u: string, p: string): boolean => {
-    if (u.trim().toLowerCase() === 'magistr' && p === '7777') {
+  // Dynamic Super Admin Credentials (synced with Firestore system_settings/superadmin)
+  const [adminConfig, setAdminConfig] = useState<SuperAdminConfig>(() => {
+    try {
+      const stored = localStorage.getItem('magistr_admin_config');
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return DEFAULT_ADMIN_CONFIG;
+  });
+
+  // Sync session with isAdminLoggedIn
+  useEffect(() => {
+    setIsAdminLoggedIn(session?.role === 'superadmin');
+    try {
+      if (session) {
+        sessionStorage.setItem('magistr_crm_session', JSON.stringify(session));
+      } else {
+        sessionStorage.removeItem('magistr_crm_session');
+      }
+    } catch (e) {}
+  }, [session]);
+
+  const handleLoginSuccess = (newSession: AuthSession) => {
+    setSession(newSession);
+    if (newSession.role === 'superadmin') {
       setIsAdminLoggedIn(true);
       sessionStorage.setItem('magistr_admin_logged_in', 'true');
+    } else {
+      setIsAdminLoggedIn(false);
+      sessionStorage.removeItem('magistr_admin_logged_in');
+      setSelectedBranchFilter(newSession.branchId || DEFAULT_BRANCH_ID);
+    }
+    setShowAuthModal(false);
+  };
+
+  const handleLogout = () => {
+    sessionStorage.removeItem('magistr_admin_logged_in');
+    sessionStorage.removeItem('magistr_crm_session');
+    localStorage.removeItem('magistr_crm_session');
+    setIsAdminLoggedIn(false);
+    setShowAdminPanelModal(false);
+    setShowBranchModal(false);
+    setShowAuthModal(false);
+    setSession(null);
+  };
+
+  // Dynamic Admin login handler
+  const handleAdminLogin = (u: string, p: string): boolean => {
+    const targetUser = (adminConfig?.username || DEFAULT_ADMIN_CONFIG.username).trim().toLowerCase();
+    const targetPass = (adminConfig?.password || DEFAULT_ADMIN_CONFIG.password).trim();
+    if (u.trim().toLowerCase() === targetUser && p.trim() === targetPass) {
+      handleLoginSuccess({ role: 'superadmin', username: adminConfig?.username || DEFAULT_ADMIN_CONFIG.username });
+      setShowAdminLoginModal(false);
       setShowAdminPanelModal(true);
       return true;
     }
@@ -38,9 +106,33 @@ export default function App() {
   };
 
   const handleAdminLogout = () => {
-    setIsAdminLoggedIn(false);
-    sessionStorage.removeItem('magistr_admin_logged_in');
-    setShowAdminPanelModal(false);
+    handleLogout();
+  };
+
+  const handleUpdateAdminConfig = async (newConfig: SuperAdminConfig): Promise<boolean> => {
+    try {
+      const configRef = doc(db, 'system_settings', 'superadmin');
+      await setDoc(configRef, newConfig, { merge: true });
+      setAdminConfig(newConfig);
+      try {
+        localStorage.setItem('magistr_admin_config', JSON.stringify(newConfig));
+      } catch (e) {}
+      if (session?.role === 'superadmin') {
+        setSession({ ...session, username: newConfig.username });
+      }
+      return true;
+    } catch (err) {
+      console.error("Super Admin sozlamalarini saqlashda xatolik:", err);
+      // Fallback local persistence
+      setAdminConfig(newConfig);
+      try {
+        localStorage.setItem('magistr_admin_config', JSON.stringify(newConfig));
+      } catch (e) {}
+      if (session?.role === 'superadmin') {
+        setSession({ ...session, username: newConfig.username });
+      }
+      return true;
+    }
   };
 
   // Clear data confirmation modal state
@@ -70,6 +162,17 @@ export default function App() {
     status: '🟡 Yangi murojaat',
     comment: ''
   });
+  const [modalBranchId, setModalBranchId] = useState<string>(DEFAULT_BRANCH_ID);
+
+  useEffect(() => {
+    if (session?.role === 'branch' && session.branchId) {
+      setModalBranchId(session.branchId);
+    } else if (selectedBranchFilter !== 'all') {
+      setModalBranchId(selectedBranchFilter);
+    } else {
+      setModalBranchId(DEFAULT_BRANCH_ID);
+    }
+  }, [session, selectedBranchFilter]);
 
   // Load and listen to Firestore real-time updates for Students
   useEffect(() => {
@@ -121,6 +224,198 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  // Load and listen to Firestore real-time updates for Branches
+  useEffect(() => {
+    const colRef = collection(db, 'branches');
+    const unsubscribe = onSnapshot(colRef, async (snapshot) => {
+      const list: Branch[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ ...docSnap.data(), id: docSnap.id } as Branch);
+      });
+
+      if (list.length === 0) {
+        const defaultBranch: Branch = {
+          id: DEFAULT_BRANCH_ID,
+          name: DEFAULT_BRANCH_NAME,
+          username: 'guliston1',
+          password: '7777',
+          isActive: true,
+          createdAt: new Date().toISOString().split('T')[0],
+          address: 'Guliston shahri'
+        };
+        try {
+          await setDoc(doc(db, 'branches', DEFAULT_BRANCH_ID), defaultBranch);
+        } catch (e) {
+          console.error("Default branch initialization error:", e);
+        }
+        setBranches([defaultBranch]);
+      } else {
+        setBranches(list);
+      }
+    }, (error) => {
+      console.error("Firestore branches subscription error: ", error);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Load and listen to Firestore real-time updates for Super Admin Credentials
+  useEffect(() => {
+    const unsub = onSnapshot(doc(db, 'system_settings', 'superadmin'), (snap) => {
+      if (snap.exists()) {
+        const data = snap.data() as SuperAdminConfig;
+        if (data.username && data.password) {
+          setAdminConfig(data);
+          try {
+            localStorage.setItem('magistr_admin_config', JSON.stringify(data));
+          } catch (e) {}
+        }
+      }
+    }, (error) => {
+      console.error("Firestore system_settings subscription error: ", error);
+    });
+
+    return () => unsub();
+  }, []);
+
+  // Branch CRUD handlers
+  const handleAddBranch = async (data: Omit<Branch, 'id' | 'createdAt'>): Promise<boolean> => {
+    try {
+      const cleanUser = data.username.trim().toLowerCase();
+      const existing = branches.find(b => b.username.toLowerCase() === cleanUser);
+      if (existing) {
+        alert(`"${cleanUser}" loginli filial allaqachon mavjud! Boshqa login tanlang.`);
+        return false;
+      }
+      const id = cleanUser.replace(/[^a-z0-9_-]/g, '') || `branch-${Date.now()}`;
+      const newBranch: Branch = {
+        ...data,
+        id,
+        createdAt: new Date().toISOString().split('T')[0]
+      };
+      await setDoc(doc(db, 'branches', id), newBranch);
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'branches');
+      return false;
+    }
+  };
+
+  const handleUpdateBranch = async (id: string, data: Partial<Branch>): Promise<boolean> => {
+    try {
+      await updateDoc(doc(db, 'branches', id), data);
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `branches/${id}`);
+      return false;
+    }
+  };
+
+  const handleDeleteBranch = async (id: string): Promise<boolean> => {
+    try {
+      if (id === DEFAULT_BRANCH_ID || id === 'guliston1') {
+        alert("Guliston 1-filiali asosiy filial bo'lganligi sababli o'chirib bo'lmaydi!");
+        return false;
+      }
+      await deleteDoc(doc(db, 'branches', id));
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `branches/${id}`);
+      return false;
+    }
+  };
+
+  // Migrate legacy data (assign branchId = 'guliston1' to all existing records)
+  const handleMigrateLegacyData = async () => {
+    try {
+      let updatedStudents = 0;
+      let updatedReminders = 0;
+      const batch = writeBatch(db);
+
+      students.forEach(s => {
+        if (!s.branchId) {
+          const docRef = doc(db, 'students', s.id);
+          batch.update(docRef, { 
+            branchId: DEFAULT_BRANCH_ID, 
+            branchName: DEFAULT_BRANCH_NAME 
+          });
+          updatedStudents++;
+        }
+      });
+
+      reminders.forEach(r => {
+        if (!r.branchId) {
+          const docRef = doc(db, 'reminders', r.id);
+          batch.update(docRef, { 
+            branchId: DEFAULT_BRANCH_ID 
+          });
+          updatedReminders++;
+        }
+      });
+
+      if (updatedStudents > 0 || updatedReminders > 0) {
+        await batch.commit();
+      }
+      return { updatedStudents, updatedReminders };
+    } catch (e) {
+      console.error("Migration error:", e);
+      return { updatedStudents: 0, updatedReminders: 0 };
+    }
+  };
+
+  // Multi-tenant isolated datasets
+  const visibleStudents = useMemo(() => {
+    if (!session) return [];
+    if (session.role === 'superadmin') {
+      if (selectedBranchFilter === 'all') return students;
+      return students.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === selectedBranchFilter);
+    }
+    // Branch login sees strictly their own branch data
+    const activeId = session.branchId || DEFAULT_BRANCH_ID;
+    return students.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === activeId);
+  }, [students, session, selectedBranchFilter]);
+
+  const visibleReminders = useMemo(() => {
+    if (!session) return [];
+    if (session.role === 'superadmin') {
+      if (selectedBranchFilter === 'all') return reminders;
+      return reminders.filter(r => (r.branchId || DEFAULT_BRANCH_ID) === selectedBranchFilter);
+    }
+    const activeId = session.branchId || DEFAULT_BRANCH_ID;
+    return reminders.filter(r => (r.branchId || DEFAULT_BRANCH_ID) === activeId);
+  }, [reminders, session, selectedBranchFilter]);
+
+  // Determine which branch a new record should be assigned to
+  const getActiveBranchInfo = (overrideBranchId?: string) => {
+    if (overrideBranchId) {
+      const b = branches.find(br => br.id === overrideBranchId);
+      return {
+        id: overrideBranchId,
+        name: b?.name || DEFAULT_BRANCH_NAME
+      };
+    }
+    if (session && session.role === 'branch' && session.branchId) {
+      const b = branches.find(br => br.id === session.branchId);
+      return {
+        id: session.branchId,
+        name: session.branchName || b?.name || DEFAULT_BRANCH_NAME
+      };
+    }
+    if (session && session.role === 'superadmin') {
+      if (selectedBranchFilter !== 'all') {
+        const b = branches.find(br => br.id === selectedBranchFilter);
+        return {
+          id: selectedBranchFilter,
+          name: b?.name || DEFAULT_BRANCH_NAME
+        };
+      }
+    }
+    return {
+      id: DEFAULT_BRANCH_ID,
+      name: DEFAULT_BRANCH_NAME
+    };
+  };
+
   const seedInitialData = async () => {
     try {
       const batch = writeBatch(db);
@@ -137,7 +432,9 @@ export default function App() {
           group: student.group || '',
           regDate: student.regDate || new Date().toISOString().split('T')[0],
           status: student.status || '🟡 Yangi murojaat',
-          comment: student.comment || ''
+          comment: student.comment || '',
+          branchId: DEFAULT_BRANCH_ID,
+          branchName: DEFAULT_BRANCH_NAME
         });
       });
       await batch.commit();
@@ -155,7 +452,10 @@ export default function App() {
       const batch = writeBatch(db);
       INITIAL_REMINDERS.forEach((rem) => {
         const docRef = doc(db, 'reminders', rem.id);
-        batch.set(docRef, rem);
+        batch.set(docRef, {
+          ...rem,
+          branchId: DEFAULT_BRANCH_ID
+        });
       });
       await batch.commit();
     } catch (err) {
@@ -245,6 +545,8 @@ export default function App() {
       }, 1000);
 
       const generatedId = `STD-${maxIdValue + 1}`;
+      const branchInfo = getActiveBranchInfo(studentData.branchId);
+
       const freshStudent: Student = {
         id: generatedId,
         name: studentData.name || '',
@@ -256,7 +558,9 @@ export default function App() {
         group: studentData.group || '',
         regDate: studentData.regDate || new Date().toISOString().split('T')[0],
         status: studentData.status || '🟡 Yangi murojaat',
-        comment: studentData.comment || ''
+        comment: studentData.comment || '',
+        branchId: branchInfo.id,
+        branchName: branchInfo.name
       };
 
       const docRef = doc(db, 'students', generatedId);
@@ -281,6 +585,11 @@ export default function App() {
       if (updatedFields.regDate !== undefined) cleanedFields.regDate = updatedFields.regDate;
       if (updatedFields.status !== undefined) cleanedFields.status = updatedFields.status;
       if (updatedFields.comment !== undefined) cleanedFields.comment = updatedFields.comment;
+      if (updatedFields.branchId !== undefined) {
+        cleanedFields.branchId = updatedFields.branchId;
+        const b = branches.find(br => br.id === updatedFields.branchId);
+        if (b) cleanedFields.branchName = b.name;
+      }
 
       await updateDoc(docRef, cleanedFields);
     } catch (error) {
@@ -303,6 +612,7 @@ export default function App() {
     try {
       const batch = writeBatch(db);
       const existingIds = new Set(students.map(s => s.id));
+      const branchInfo = getActiveBranchInfo();
       
       imported.forEach((imp, idx) => {
         let finalId = imp.id;
@@ -322,7 +632,9 @@ export default function App() {
           group: imp.group || '',
           regDate: imp.regDate || new Date().toISOString().split('T')[0],
           status: imp.status || '🟡 Yangi murojaat',
-          comment: imp.comment || ''
+          comment: imp.comment || '',
+          branchId: imp.branchId || branchInfo.id,
+          branchName: imp.branchName || branchInfo.name
         });
       });
       await batch.commit();
@@ -335,11 +647,14 @@ export default function App() {
   const handleAddReminder = async (remData: Omit<Reminder, 'id' | 'createdAt'>) => {
     try {
       const id = `REM-${Date.now()}`;
+      const branchInfo = getActiveBranchInfo(remData.branchId);
+
       const newRem: Reminder = {
         ...remData,
         studentName: remData.studentName || '',
         id,
-        createdAt: new Date().toISOString().split('T')[0]
+        createdAt: new Date().toISOString().split('T')[0],
+        branchId: branchInfo.id
       };
       // Clean undefined fields for Firestore
       const cleanRem = Object.fromEntries(
@@ -367,7 +682,8 @@ export default function App() {
             dueDate: student.regDate || new Date().toISOString().split('T')[0],
             priority: student.status === '🟡 Yangi murojaat' ? 'yuqori' : 'orta',
             completed,
-            createdAt: new Date().toISOString().split('T')[0]
+            createdAt: new Date().toISOString().split('T')[0],
+            branchId: student.branchId || DEFAULT_BRANCH_ID
           };
           await setDoc(doc(db, 'reminders', id), autoRem);
         }
@@ -381,13 +697,16 @@ export default function App() {
     try {
       setReminders((prev) => prev.filter((r) => r.id !== id));
       if (id.startsWith('student-auto-')) {
+        const studentId = id.replace('student-auto-', '');
+        const student = students.find(s => s.id === studentId);
         await setDoc(doc(doc(db, 'reminders', id).parent, id), {
           id,
           title: 'DELETED',
           dueDate: '1970-01-01',
           completed: true,
           isDeleted: true,
-          createdAt: new Date().toISOString().split('T')[0]
+          createdAt: new Date().toISOString().split('T')[0],
+          branchId: student?.branchId || DEFAULT_BRANCH_ID
         });
       } else {
         await deleteDoc(doc(db, 'reminders', id));
@@ -419,7 +738,14 @@ export default function App() {
       return;
     }
 
-    handleAddStudent(newStudent);
+    const targetBranchId = session.role === 'branch' ? (session.branchId || DEFAULT_BRANCH_ID) : (modalBranchId || DEFAULT_BRANCH_ID);
+    const branchObj = branches.find(b => b.id === targetBranchId);
+
+    handleAddStudent({
+      ...newStudent,
+      branchId: targetBranchId,
+      branchName: branchObj?.name || DEFAULT_BRANCH_NAME
+    });
     
     // Reset modal state
     setNewStudent({
@@ -455,10 +781,10 @@ export default function App() {
 
   const todayStr = new Date().toISOString().split('T')[0];
 
-  const activeManualCount = reminders.filter(r => !r.completed && !(r as any).isDeleted && r.title !== 'DELETED').length;
-  const activeStudentCount = students.filter(s => {
+  const activeManualCount = visibleReminders.filter(r => !r.completed && !(r as any).isDeleted && r.title !== 'DELETED').length;
+  const activeStudentCount = visibleStudents.filter(s => {
     const autoId = `student-auto-${s.id}`;
-    const override = reminders.find(r => r.id === autoId);
+    const override = visibleReminders.find(r => r.id === autoId);
     if (override) {
       return !override.completed && !(override as any).isDeleted && override.title !== 'DELETED';
     }
@@ -469,6 +795,20 @@ export default function App() {
 
   const activeRemindersCount = activeManualCount + activeStudentCount;
 
+  // When entering the site, require login & password first before showing anything
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+        <AuthLoginModal
+          isOpen={true}
+          branches={branches}
+          adminConfig={adminConfig}
+          onLoginSuccess={handleLoginSuccess}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F8F9FC] text-[#0F172A] flex flex-col font-sans select-text">
       
@@ -478,8 +818,8 @@ export default function App() {
         {/* Top Header Bar */}
         <header className="px-4 md:px-6 py-3 border-b border-slate-200 bg-white/95 backdrop-blur-md flex flex-wrap justify-between items-center gap-4 sticky top-0 z-20 shadow-2xs">
           
-          {/* Left Side: Brand & Main Navigation Tabs */}
-          <div className="flex flex-wrap items-center gap-3 md:gap-5">
+          {/* Left Side: Brand, Filial badge, & Main Navigation Tabs */}
+          <div className="flex flex-wrap items-center gap-3 md:gap-4">
             {/* Brand Logo */}
             <div className="font-bold tracking-tight text-lg flex items-center gap-2 text-slate-900 pr-3 border-r border-slate-200">
               <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shadow-2xs">
@@ -487,6 +827,49 @@ export default function App() {
               </div>
               <span className="font-mono text-base tracking-wider font-extrabold text-slate-900">MAGISTR CRM</span>
             </div>
+
+            {/* Branch Identity & Switcher */}
+            {session.role === 'superadmin' ? (
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 bg-slate-100 px-2 py-1 rounded-xl border border-slate-200">
+                  <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <select
+                    value={selectedBranchFilter}
+                    onChange={(e) => setSelectedBranchFilter(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-slate-800 pr-1 py-0.5 focus:outline-none cursor-pointer"
+                    id="header-branch-filter-select"
+                  >
+                    <option value="all">🌐 Barcha filiallar ({students.length})</option>
+                    {branches.map(b => (
+                      <option key={b.id} value={b.id}>🏢 {b.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  onClick={() => setShowBranchModal(true)}
+                  className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  id="btn-header-manage-branches"
+                  title="Filiallarni boshqarish"
+                >
+                  <Building2 className="w-3.5 h-3.5 text-indigo-600" />
+                  <span className="hidden sm:inline">Filiallar</span>
+                  <span className="pill bg-indigo-100 text-indigo-800 text-[10px]">{branches.length}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-xl shadow-2xs">
+                <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
+                <div>
+                  <div className="text-xs font-black text-blue-950 leading-tight">
+                    {session.branchName || 'Guliston 1-filial'}
+                  </div>
+                  <div className="text-[10px] text-blue-600 font-mono">
+                    Login: {session.username}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Nav Tabs */}
             <nav className="flex items-center gap-2">
@@ -501,7 +884,7 @@ export default function App() {
               >
                 <FileSpreadsheet className="w-4 h-4 text-blue-600" />
                 <span>Murojaatlar</span>
-                <span className="pill pill-blue">{students.length}</span>
+                <span className="pill pill-blue">{visibleStudents.length}</span>
               </button>
 
               <button
@@ -531,30 +914,50 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Right Side: Admin Status, Clock & Connection Status */}
-          <div className="flex flex-wrap items-center gap-3">
+          {/* Right Side: Admin Status, Auth Controls, Clock & Connection Status */}
+          <div className="flex flex-wrap items-center gap-2.5">
             {isAdminLoggedIn ? (
-              <button
-                onClick={() => setShowAdminPanelModal(true)}
-                className="px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
-                id="btn-sidebar-admin-panel"
-              >
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Admin: magistr</span>
-                <span className="text-[10px] text-emerald-700 font-bold font-mono bg-emerald-100 px-1.5 py-0.5 rounded-md">FAOL</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowAdminPanelModal(true)}
+                  className="px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
+                  id="btn-sidebar-admin-panel"
+                >
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span>Admin: {adminConfig.username}</span>
+                  <span className="text-[10px] text-emerald-700 font-bold font-mono bg-emerald-100 px-1.5 py-0.5 rounded-md">FAOL</span>
+                </button>
+                <button
+                  onClick={handleLogout}
+                  className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer border border-transparent hover:border-rose-200"
+                  title="Chiqish"
+                  id="btn-header-logout"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
             ) : (
-              <button
-                onClick={() => setShowAdminLoginModal(true)}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-1.5 hover:bg-slate-100 transition shadow-2xs cursor-pointer"
-                id="btn-sidebar-admin-login"
-              >
-                <Lock className="w-3.5 h-3.5 text-slate-500" />
-                <span>Admin Kirish</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowAuthModal(true)}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-1.5 hover:bg-slate-100 transition shadow-2xs cursor-pointer"
+                  id="btn-header-auth-login"
+                >
+                  <Lock className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Filial almashtirish</span>
+                </button>
+                <button
+                  onClick={handleLogout}
+                  className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer border border-transparent hover:border-rose-200"
+                  title="Chiqish"
+                  id="btn-header-logout"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
             )}
 
-            <div className="meta bg-slate-100 px-3 py-1 rounded-lg border border-slate-200 text-slate-700 font-mono font-semibold hidden sm:block">
+            <div className="meta bg-slate-100 px-3 py-1 rounded-lg border border-slate-200 text-slate-700 font-mono font-semibold hidden lg:block text-xs">
               {currentTime || "14:39:20 | 2026 M07 31"}
             </div>
             
@@ -569,8 +972,8 @@ export default function App() {
           {activeMainTab === 'eslatmalar' ? (
             <section className="animate-fade-in space-y-4">
               <RemindersSection 
-                reminders={reminders}
-                students={students}
+                reminders={visibleReminders}
+                students={visibleStudents}
                 onAddReminder={handleAddReminder}
                 onToggleReminder={handleToggleReminder}
                 onDeleteReminder={handleDeleteReminder}
@@ -584,7 +987,7 @@ export default function App() {
               {/* Top Analytical Metric Cards */}
               <section className="animate-fade-in">
                 <TopStats 
-                  students={students}
+                  students={visibleStudents}
                   selectedStatusFilter={selectedStatusFilter}
                   onSelectStatusFilter={setSelectedStatusFilter}
                   onExportWeeklyStats={handleExportWeeklyStats}
@@ -596,7 +999,7 @@ export default function App() {
               {/* Core Spreadsheet Table */}
               <section className="animate-fade-in">
                 <ExcelTable 
-                  students={students}
+                  students={visibleStudents}
                   onAddStudent={handleAddStudent}
                   onUpdateStudent={handleUpdateStudent}
                   onDeleteStudent={handleDeleteStudent}
@@ -641,6 +1044,34 @@ export default function App() {
 
             <form onSubmit={handleModalStudentSubmit} className="p-6 space-y-4">
               
+              {/* Branch Selection or Indicator */}
+              {session.role === 'superadmin' ? (
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Qaysi filialga biriktiriladi? *</label>
+                  <div className="relative">
+                    <Building2 className="absolute left-3 top-2.5 h-4.5 w-4.5 text-slate-400" />
+                    <select
+                      value={modalBranchId}
+                      onChange={(e) => setModalBranchId(e.target.value)}
+                      className="w-full text-sm bg-slate-50 border border-slate-200 focus:border-blue-500 focus:bg-white rounded-lg pl-9 pr-3 py-2 text-slate-800 focus:outline-none transition font-medium cursor-pointer"
+                      id="modal-student-branch-select"
+                    >
+                      {branches.map(b => (
+                        <option key={b.id} value={b.id}>🏢 {b.name} ({b.username})</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-blue-50 border border-blue-200/80 rounded-xl p-2.5 flex items-center justify-between text-xs text-blue-900">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-blue-600" />
+                    <span>Filial: <strong>{session.branchName || DEFAULT_BRANCH_NAME}</strong></span>
+                  </div>
+                  <span className="pill pill-blue font-mono">login: {session.username}</span>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-slate-600 mb-1">Ism-familya *</label>
@@ -941,12 +1372,22 @@ export default function App() {
         onLoginSuccess={handleAdminLogin}
       />
 
-      {/* Admin Panel Modal */}
+      {/* General Multi-Branch / Super Admin Auth Modal */}
+      <AuthLoginModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        branches={branches}
+        adminConfig={adminConfig}
+        onLoginSuccess={handleLoginSuccess}
+      />
+
+      {/* Admin Panel Modal with Branches Tab & Security Settings */}
       <AdminPanelModal
         isOpen={showAdminPanelModal}
         onClose={() => setShowAdminPanelModal(false)}
         students={students}
         reminders={reminders}
+        adminConfig={adminConfig}
         isAdminLoggedIn={isAdminLoggedIn}
         onLogin={handleAdminLogin}
         onLogout={handleAdminLogout}
@@ -957,6 +1398,29 @@ export default function App() {
         onExportWeeklyStats={handleExportWeeklyStats}
         onExportAllStudents={handleExportAllStudents}
         dbStatus={dbStatus}
+        branches={branches}
+        onAddBranch={handleAddBranch}
+        onDeleteBranch={handleDeleteBranch}
+        onMigrateLegacyData={handleMigrateLegacyData}
+        onUpdateAdminConfig={handleUpdateAdminConfig}
+      />
+
+      {/* Standalone Branch Management Modal */}
+      <BranchManagementModal
+        isOpen={showBranchModal}
+        onClose={() => setShowBranchModal(false)}
+        branches={branches}
+        adminUsername={adminConfig.username}
+        students={students}
+        reminders={reminders}
+        onAddBranch={handleAddBranch}
+        onUpdateBranch={handleUpdateBranch}
+        onDeleteBranch={handleDeleteBranch}
+        onSelectBranchFilter={(bId) => {
+          setSelectedBranchFilter(bId);
+          setShowBranchModal(false);
+        }}
+        onMigrateLegacyData={handleMigrateLegacyData}
       />
 
     </div>

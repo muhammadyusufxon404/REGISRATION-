@@ -411,7 +411,7 @@ export default function RemindersSection({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Barchasi ({reminders.length})
+            Barchasi ({allReminders.length})
           </button>
         </div>
 

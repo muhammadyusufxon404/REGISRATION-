@@ -49,15 +49,127 @@
         "comment": {
           "type": "string",
           "description": "Sharh/Izoh"
+        },
+        "branchId": {
+          "type": "string",
+          "description": "Filial IDsi (masalan: guliston1)"
+        },
+        "branchName": {
+          "type": "string",
+          "description": "Filial nomi (masalan: Guliston 1-filial)"
         }
       },
       "required": ["id", "name", "phone", "age", "subject", "teacher", "group", "regDate", "status"]
+    },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "Reminder task record for MAGISTR CRM",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique reminder identifier"
+        },
+        "title": {
+          "type": "string",
+          "description": "Reminder title text"
+        },
+        "studentName": {
+          "type": "string",
+          "description": "Associated student name"
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Due date"
+        },
+        "priority": {
+          "type": "string",
+          "description": "Priority: yuqori, orta, past"
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Completion flag"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation date"
+        },
+        "branchId": {
+          "type": "string",
+          "description": "Branch ID"
+        }
+      },
+      "required": ["id", "title", "dueDate", "priority", "completed", "createdAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Branch location and credential record for MAGISTR CRM",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique branch identifier (e.g. guliston1, guliston2)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Branch display name (e.g. Guliston 1-filial)"
+        },
+        "username": {
+          "type": "string",
+          "description": "Branch login username (e.g. guliston1)"
+        },
+        "password": {
+          "type": "string",
+          "description": "Branch login password (e.g. 7777)"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether branch is currently active"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Registration date (YYYY-MM-DD)"
+        }
+      },
+      "required": ["id", "name", "username", "password", "isActive", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "System-wide settings such as super admin credentials",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "Super admin login username"
+        },
+        "password": {
+          "type": "string",
+          "description": "Super admin login password"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last updated date ISO string"
+        }
+      },
+      "required": ["username", "password"]
     }
   },
   "firestore": {
     "students/{studentId}": {
       "schema": "Student",
       "description": "Primary student registration records of MAGISTR CRM"
+    },
+    "reminders/{reminderId}": {
+      "schema": "Reminder",
+      "description": "Reminders and call list records"
+    },
+    "branches/{branchId}": {
+      "schema": "Branch",
+      "description": "Branch offices and authentication credentials"
+    },
+    "system_settings/{settingId}": {
+      "schema": "SystemSettings",
+      "description": "Global system configuration and super admin credentials"
     }
   }
 }
