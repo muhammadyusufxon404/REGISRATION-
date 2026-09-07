@@ -4,12 +4,13 @@ import {
   Users, Clock, TrendingUp, AlertCircle, CheckCircle2, 
   XCircle, Filter, Bell, Calendar, Sparkles, FileSpreadsheet, Download, Trash2
 } from 'lucide-react';
-import { getSevenDaysAgoDate } from '../utils/excelExporter';
+import { getSevenDaysAgoDate, getTodayDate } from '../utils/excelExporter';
 
 interface TopStatsProps {
   students: Student[];
   selectedStatusFilter: string;
   onSelectStatusFilter: (status: string) => void;
+  onExportDailyStats: () => void;
   onExportWeeklyStats: () => void;
   onExportAllStudents: () => void;
   onClearAllData: () => void;
@@ -19,12 +20,15 @@ export default function TopStats({
   students,
   selectedStatusFilter,
   onSelectStatusFilter,
+  onExportDailyStats,
   onExportWeeklyStats,
   onExportAllStudents,
   onClearAllData
 }: TopStatsProps) {
   const total = students.length;
+  const todayStr = getTodayDate();
   const sevenDaysAgo = getSevenDaysAgoDate();
+  const dailyStudentsCount = students.filter(s => s.regDate && (s.regDate === todayStr || s.regDate.startsWith(todayStr))).length;
   const weeklyStudentsCount = students.filter(s => s.regDate && s.regDate >= sevenDaysAgo).length;
 
   // Calculate breakdown per status
@@ -130,23 +134,51 @@ export default function TopStats({
 
       {/* Action Toolbar */}
       <div className="mini-card bg-white flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-2xs">
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className="meta text-slate-500">Monitoring</span>
           <span className="pill pill-emerald">
             {conversionRate}% RETENTION
           </span>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-0.5 rounded-lg">
+            <span>Bugun:</span>
+            <strong className="text-blue-600 font-mono font-bold">{dailyStudentsCount}</strong>
+            <span className="text-slate-300">|</span>
+            <span>7 kun:</span>
+            <strong className="text-slate-800 font-mono font-bold">{weeklyStudentsCount}</strong>
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* 1-Kunlik Hisobot Excel */}
+          <button
+            onClick={onExportDailyStats}
+            title="Bugungi (1 kunlik) statistika va murojaatlarni Excel (.xlsx) formatida yuklab olish"
+            className="btn bg-blue-50 text-blue-700 hover:bg-blue-100 hover:border-blue-300 border-blue-200 flex items-center gap-1.5 shadow-2xs font-bold"
+            id="btn-export-daily-excel"
+          >
+            <Calendar className="w-3.5 h-3.5 text-blue-600" />
+            <span>1-Kunlik Hisobot (Excel)</span>
+            {dailyStudentsCount > 0 && (
+              <span className="ml-1 px-1.5 py-0.2 bg-blue-600 text-white rounded-full text-[10px] font-mono font-bold">
+                {dailyStudentsCount}
+              </span>
+            )}
+          </button>
+
           {/* 1-Haftalik Statistika Excel */}
           <button
             onClick={onExportWeeklyStats}
             title="So'nggi 7 kunlik statistika va o'quvchilarni Excel (.xlsx) formatida yuklab olish"
-            className="btn btn-active flex items-center gap-1.5"
+            className="btn btn-active flex items-center gap-1.5 font-bold"
             id="btn-export-weekly-excel"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             <span>1-Haftalik Statistika (Excel)</span>
+            {weeklyStudentsCount > 0 && (
+              <span className="ml-0.5 px-1.5 py-0.2 bg-slate-900 text-white rounded-full text-[10px] font-mono font-bold">
+                {weeklyStudentsCount}
+              </span>
+            )}
           </button>
 
           {/* Barcha Baza Excel */}

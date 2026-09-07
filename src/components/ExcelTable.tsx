@@ -5,6 +5,7 @@ import {
   Phone, Calendar, Hash, RefreshCcw, Edit3, GraduationCap, UserCheck, Tag, FileSpreadsheet, Download, Eye
 } from 'lucide-react';
 import StudentDetailModal from './StudentDetailModal';
+import { getTodayDate, getSevenDaysAgoDate } from '../utils/excelExporter';
 
 interface ExcelTableProps {
   students: Student[];
@@ -14,6 +15,7 @@ interface ExcelTableProps {
   onImportStudents: (imported: Student[]) => void;
   selectedStatusFilter?: string;
   onSelectStatusFilter?: (status: string) => void;
+  onExportDailyStats?: () => void;
   onExportWeeklyStats?: () => void;
   onExportAllStudents?: () => void;
 }
@@ -31,6 +33,7 @@ export default function ExcelTable({
   onImportStudents,
   selectedStatusFilter = 'all',
   onSelectStatusFilter,
+  onExportDailyStats,
   onExportWeeklyStats,
   onExportAllStudents
 }: ExcelTableProps) {
@@ -49,6 +52,7 @@ export default function ExcelTable({
   };
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [selectedTeacher, setSelectedTeacher] = useState<string>('all');
+  const [selectedPeriod, setSelectedPeriod] = useState<'all' | 'today' | 'week'>('all');
   
   // Sorting state (default: by ID ascending sequence)
   const [sortField, setSortField] = useState<keyof Student>('id');
@@ -177,7 +181,16 @@ export default function ExcelTable({
       result = result.filter(s => s.teacher === selectedTeacher);
     }
 
-    // 5. Sort
+    // 5. Period (Sana / Davr) Filter
+    if (selectedPeriod === 'today') {
+      const todayStr = getTodayDate();
+      result = result.filter(s => s.regDate && (s.regDate === todayStr || s.regDate.startsWith(todayStr)));
+    } else if (selectedPeriod === 'week') {
+      const sevenDaysAgo = getSevenDaysAgoDate();
+      result = result.filter(s => s.regDate && s.regDate >= sevenDaysAgo);
+    }
+
+    // 6. Sort
     result.sort((a, b) => {
       let valA = a[sortField] || (sortField === 'subject' ? a.course : sortField === 'phone2' ? a.parentPhone : '');
       let valB = b[sortField] || (sortField === 'subject' ? b.course : sortField === 'phone2' ? b.parentPhone : '');
@@ -342,6 +355,22 @@ export default function ExcelTable({
                 </select>
               </div>
             )}
+
+            {/* Period / Sana Filter */}
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700">
+              <Calendar className="w-3.5 h-3.5 text-blue-600" />
+              <span className="meta text-slate-500 hidden lg:inline">Davr:</span>
+              <select
+                value={selectedPeriod}
+                onChange={(e) => setSelectedPeriod(e.target.value as 'all' | 'today' | 'week')}
+                className="bg-transparent border-none text-slate-900 focus:outline-none text-xs font-bold cursor-pointer"
+                id="select-filter-period"
+              >
+                <option value="all">Barcha davr</option>
+                <option value="today">Bugun (1 kunlik)</option>
+                <option value="week">So'nggi 7 kun (1 hafta)</option>
+              </select>
+            </div>
           </div>
         </div>
 

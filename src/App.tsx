@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { exportWeeklyStatsToExcel, exportAllStudentsToExcel } from './utils/excelExporter';
+import { exportDailyStatsToExcel, exportWeeklyStatsToExcel, exportAllStudentsToExcel } from './utils/excelExporter';
 import { AdminLoginModal, AdminPanelModal } from './components/AdminPanel';
 
 export default function App() {
@@ -513,12 +513,16 @@ export default function App() {
   };
 
   // Excel Exports
+  const handleExportDailyStats = () => {
+    exportDailyStatsToExcel(visibleStudents, reminders);
+  };
+
   const handleExportWeeklyStats = () => {
-    exportWeeklyStatsToExcel(students, reminders);
+    exportWeeklyStatsToExcel(visibleStudents, reminders);
   };
 
   const handleExportAllStudents = () => {
-    exportAllStudentsToExcel(students);
+    exportAllStudentsToExcel(visibleStudents);
   };
 
   // Handle live clock
@@ -990,6 +994,7 @@ export default function App() {
                   students={visibleStudents}
                   selectedStatusFilter={selectedStatusFilter}
                   onSelectStatusFilter={setSelectedStatusFilter}
+                  onExportDailyStats={handleExportDailyStats}
                   onExportWeeklyStats={handleExportWeeklyStats}
                   onExportAllStudents={handleExportAllStudents}
                   onClearAllData={() => setShowClearModal(true)}
@@ -1006,6 +1011,7 @@ export default function App() {
                   onImportStudents={handleImportStudents}
                   selectedStatusFilter={selectedStatusFilter}
                   onSelectStatusFilter={setSelectedStatusFilter}
+                  onExportDailyStats={handleExportDailyStats}
                   onExportWeeklyStats={handleExportWeeklyStats}
                   onExportAllStudents={handleExportAllStudents}
                 />
@@ -1395,6 +1401,7 @@ export default function App() {
           setShowClearModal(true);
         }}
         onRestoreSampleData={handleRestoreSampleData}
+        onExportDailyStats={handleExportDailyStats}
         onExportWeeklyStats={handleExportWeeklyStats}
         onExportAllStudents={handleExportAllStudents}
         dbStatus={dbStatus}

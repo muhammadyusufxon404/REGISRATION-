@@ -4,7 +4,7 @@ import {
   ShieldCheck, Lock, User, KeyRound, LogOut, Trash2, RefreshCw, 
   FileSpreadsheet, Users, BookOpen, GraduationCap, CheckCircle2, 
   X, AlertTriangle, Eye, EyeOff, Sparkles, Database, Activity,
-  Building2, Plus, Edit2, ArrowRight, Save
+  Building2, Plus, Edit2, ArrowRight, Save, Calendar
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -17,6 +17,7 @@ interface AdminPanelProps {
   onLogout: () => void;
   onClearAllData: () => void;
   onRestoreSampleData: () => void;
+  onExportDailyStats?: () => void;
   onExportWeeklyStats: () => void;
   onExportAllStudents: () => void;
   dbStatus: 'connecting' | 'online' | 'offline';
@@ -158,6 +159,7 @@ export function AdminPanelModal({
   onLogout,
   onClearAllData,
   onRestoreSampleData,
+  onExportDailyStats,
   onExportWeeklyStats,
   onExportAllStudents,
   dbStatus,
@@ -473,14 +475,26 @@ export function AdminPanelModal({
                     Excel Hisobotlarini Yuklab Olish
                   </h4>
                   <p className="text-xs text-indigo-200 mt-1">
-                    1-Haftalik statistika yoki butun o'quvchilar bazasini Excel formatida yuklang
+                    1-Kunlik (bugungi), 1-haftalik statistika yoki butun o'quvchilar bazasini Excel formatida yuklang
                   </p>
                 </div>
 
                 <div className="flex flex-wrap gap-2.5 w-full md:w-auto">
+                  {onExportDailyStats && (
+                    <button
+                      onClick={onExportDailyStats}
+                      className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs rounded-xl transition flex items-center gap-2 shadow-sm cursor-pointer"
+                      id="btn-admin-export-daily-excel"
+                    >
+                      <Calendar className="w-4 h-4 text-white" />
+                      <span>1-Kunlik Hisobot (Bugun)</span>
+                    </button>
+                  )}
+
                   <button
                     onClick={onExportWeeklyStats}
-                    className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs rounded-xl transition flex items-center gap-2 shadow-sm"
+                    className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs rounded-xl transition flex items-center gap-2 shadow-sm cursor-pointer"
+                    id="btn-admin-export-weekly-excel"
                   >
                     <FileSpreadsheet className="w-4 h-4 text-slate-950" />
                     <span>1-Haftalik Statistika (7 kun)</span>
@@ -488,7 +502,8 @@ export function AdminPanelModal({
 
                   <button
                     onClick={onExportAllStudents}
-                    className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-extrabold text-xs rounded-xl border border-slate-700 transition flex items-center gap-2"
+                    className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-extrabold text-xs rounded-xl border border-slate-700 transition flex items-center gap-2 cursor-pointer"
+                    id="btn-admin-export-all-excel"
                   >
                     <Users className="w-4 h-4 text-indigo-400" />
                     <span>Barcha Baza (Excel)</span>
