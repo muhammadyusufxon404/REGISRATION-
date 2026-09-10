@@ -1,11 +1,13 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { Student, StudentStatus, STATUS_OPTIONS } from '../types';
+import { Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES } from '../types';
 import { 
   Plus, Trash2, Search, ArrowUpDown, Info, Check, X, Filter, BookOpen, User, 
-  Phone, Calendar, Hash, RefreshCcw, Edit3, GraduationCap, UserCheck, Tag, FileSpreadsheet, Download, Eye
+  Phone, Calendar, Hash, RefreshCcw, Edit3, GraduationCap, UserCheck, Tag, 
+  FileSpreadsheet, Download, Eye, Clock, Share2, Lock
 } from 'lucide-react';
 import StudentDetailModal from './StudentDetailModal';
 import { getTodayDate, getSevenDaysAgoDate } from '../utils/excelExporter';
+import { getStudentRegistrationDateTime, formatKelishKuni } from '../utils/dateUtils';
 
 interface ExcelTableProps {
   students: Student[];
@@ -53,6 +55,7 @@ export default function ExcelTable({
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [selectedTeacher, setSelectedTeacher] = useState<string>('all');
   const [selectedPeriod, setSelectedPeriod] = useState<'all' | 'today' | 'week'>('all');
+  const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>('all');
   
   // Sorting state (default: by ID ascending sequence)
   const [sortField, setSortField] = useState<keyof Student>('id');
@@ -80,6 +83,8 @@ export default function ExcelTable({
     status: '🟡 Yangi murojaat',
     comment: ''
   });
+  const [quickSource, setQuickSource] = useState<string>('Telegram');
+  const [quickCustomSource, setQuickCustomSource] = useState<string>('');
 
   // Derived lists for filters
   const uniqueSubjects = useMemo(() => {
@@ -111,7 +116,8 @@ export default function ExcelTable({
 
   // Start cell editing
   const handleCellDoubleClick = (studentId: string, field: keyof Student, currentValue: any) => {
-    if (field === 'id') return;
+    // Immutable fields cannot be edited inline
+    if (field === 'id' || field === 'registeredAt') return;
     
     setEditableCell({ studentId, field });
     setEditValue(String(currentValue || ''));
@@ -160,9 +166,10 @@ export default function ExcelTable({
         const teacherMatch = (s.teacher || '').toLowerCase().includes(lower);
         const groupMatch = (s.group || '').toLowerCase().includes(lower);
         const statusMatch = (s.status || '').toLowerCase().includes(lower);
+        const sourceMatch = (s.source || '').toLowerCase().includes(lower);
         const commentMatch = (s.comment || '').toLowerCase().includes(lower);
         const idMatch = s.id?.toLowerCase().includes(lower);
-        return nameMatch || phoneMatch || phone2Match || subjectMatch || teacherMatch || groupMatch || statusMatch || commentMatch || idMatch;
+        return nameMatch || phoneMatch || phone2Match || subjectMatch || teacherMatch || groupMatch || statusMatch || sourceMatch || commentMatch || idMatch;
       });
     }
 
@@ -181,17 +188,37 @@ export default function ExcelTable({
       result = result.filter(s => s.teacher === selectedTeacher);
     }
 
-    // 5. Period (Sana / Davr) Filter
-    if (selectedPeriod === 'today') {
-      const todayStr = getTodayDate();
-      result = result.filter(s => s.regDate && (s.regDate === todayStr || s.regDate.startsWith(todayStr)));
-    } else if (selectedPeriod === 'week') {
-      const sevenDaysAgo = getSevenDaysAgoDate();
-      result = result.filter(s => s.regDate && s.regDate >= sevenDaysAgo);
+    // 5. Source / Qanday Keldi Filter
+    if (selectedSourceFilter !== 'all') {
+      result = result.filter(s => {
+        const src = s.source || '';
+        if (selectedSourceFilter === 'Boshqa...') {
+          return !LEAD_SOURCES.slice(0, 5).includes(src as any);
+        }
+        return src === selectedSourceFilter;
+      });
     }
 
-    // 6. Sort
+    // 6. Period (Sana / Davr) Filter - filtered strictly by REGISTRATSIYA timestamp!
+    if (selectedPeriod === 'today') {
+      const todayStr = getTodayDate();
+      result = result.filter(s => getStudentRegistrationDateTime(s).ymd === todayStr);
+    } else if (selectedPeriod === 'week') {
+      const sevenDaysAgo = getSevenDaysAgoDate();
+      result = result.filter(s => getStudentRegistrationDateTime(s).ymd >= sevenDaysAgo);
+    }
+
+    // 7. Sort
     result.sort((a, b) => {
+      // Custom sort for registeredAt timestamp
+      if (sortField === 'registeredAt') {
+        const infoA = getStudentRegistrationDateTime(a);
+        const infoB = getStudentRegistrationDateTime(b);
+        const dtA = `${infoA.ymd} ${infoA.time}`;
+        const dtB = `${infoB.ymd} ${infoB.time}`;
+        return sortDirection === 'asc' ? dtA.localeCompare(dtB) : dtB.localeCompare(dtA);
+      }
+
       let valA = a[sortField] || (sortField === 'subject' ? a.course : sortField === 'phone2' ? a.parentPhone : '');
       let valB = b[sortField] || (sortField === 'subject' ? b.course : sortField === 'phone2' ? b.parentPhone : '');
 
@@ -214,7 +241,7 @@ export default function ExcelTable({
     });
 
     return result;
-  }, [students, searchTerm, selectedStatus, selectedSubject, selectedTeacher, sortField, sortDirection]);
+  }, [students, searchTerm, selectedStatus, selectedSubject, selectedTeacher, selectedSourceFilter, selectedPeriod, sortField, sortDirection]);
 
   // Handle Quick Add Submit
   const handleQuickAddSubmit = (e: React.FormEvent) => {
@@ -224,8 +251,17 @@ export default function ExcelTable({
       return;
     }
 
-    onAddStudent(quickStudent);
-    // Reset quick student
+    const finalSource = quickSource === 'Boshqa...'
+      ? (quickCustomSource.trim() ? `Boshqa: ${quickCustomSource.trim()}` : 'Boshqa')
+      : quickSource;
+
+    onAddStudent({
+      ...quickStudent,
+      source: finalSource,
+      registeredAt: new Date().toISOString()
+    });
+
+    // Reset quick student form
     setQuickStudent({
       name: '',
       age: 16,
@@ -238,6 +274,8 @@ export default function ExcelTable({
       status: '🟡 Yangi murojaat',
       comment: ''
     });
+    setQuickSource('Telegram');
+    setQuickCustomSource('');
     setShowQuickAdder(false);
   };
 
@@ -274,6 +312,17 @@ export default function ExcelTable({
     );
   };
 
+  // Visual styling for lead sources
+  const getSourceBadgeStyle = (source?: string) => {
+    if (!source) return "bg-slate-100 text-slate-700 border-slate-200";
+    if (source === 'Telegram') return "bg-sky-50 text-sky-700 border-sky-200";
+    if (source === 'Instagram') return "bg-pink-50 text-pink-700 border-pink-200";
+    if (source.includes('Do‘sti') || source.includes("Do'sti")) return "bg-amber-50 text-amber-800 border-amber-200";
+    if (source.includes('O‘qituvchi') || source.includes("O'qituvchi")) return "bg-teal-50 text-teal-700 border-teal-200";
+    if (source.includes('Magistr') || source.includes('o‘zi bilardi') || source.includes("o'zi bilardi")) return "bg-indigo-50 text-indigo-700 border-indigo-200";
+    return "bg-slate-100 text-slate-800 border-slate-200";
+  };
+
   return (
     <div className="border border-slate-200 rounded-2xl flex flex-col overflow-hidden bg-white text-slate-900 shadow-xs">
       
@@ -295,7 +344,7 @@ export default function ExcelTable({
             {searchTerm && (
               <button 
                 onClick={() => setSearchTerm('')}
-                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-700 p-0.5 rounded-full hover:bg-slate-200 transition"
+                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-700 p-0.5 rounded-full hover:bg-slate-200 transition cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -371,12 +420,29 @@ export default function ExcelTable({
                 <option value="week">So'nggi 7 kun (1 hafta)</option>
               </select>
             </div>
+
+            {/* Source / Qanday Keldi Filter */}
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700">
+              <Share2 className="w-3.5 h-3.5 text-indigo-600" />
+              <span className="meta text-slate-500 hidden lg:inline">Manba:</span>
+              <select
+                value={selectedSourceFilter}
+                onChange={(e) => setSelectedSourceFilter(e.target.value)}
+                className="bg-transparent border-none text-slate-900 focus:outline-none text-xs font-bold cursor-pointer max-w-[140px] truncate"
+                id="select-filter-source"
+              >
+                <option value="all">Barcha manbalar</option>
+                {LEAD_SOURCES.map(ls => (
+                  <option key={ls} value={ls}>{ls}</option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
 
         {/* Quick Add Form Section */}
         {showQuickAdder && (
-          <form onSubmit={handleQuickAddSubmit} className="p-4 bg-blue-50/50 rounded-xl border border-blue-100 space-y-3 transition-all">
+          <form onSubmit={handleQuickAddSubmit} className="p-4 bg-blue-50/50 rounded-xl border border-blue-100 space-y-3 transition-all animate-fade-in">
             <h3 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
               <Plus className="w-4 h-4 text-blue-600" /> Yangi o'quvchi ma'lumotlarini kiritish
             </h3>
@@ -481,6 +547,26 @@ export default function ExcelTable({
                 />
               </div>
 
+              {/* Kursga qanday keldi field */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Kursga qanday keldi? *</label>
+                <select
+                  value={quickSource}
+                  onChange={(e) => {
+                    setQuickSource(e.target.value);
+                    if (e.target.value !== 'Boshqa...') {
+                      setQuickCustomSource('');
+                    }
+                  }}
+                  className="w-full text-sm bg-white rounded-lg border border-slate-200 px-2 py-2 focus:outline-none focus:border-blue-500 text-slate-800 font-medium cursor-pointer"
+                  id="quick-student-source"
+                >
+                  {LEAD_SOURCES.map(ls => (
+                    <option key={ls} value={ls}>{ls}</option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Status *</label>
                 <select
@@ -494,27 +580,40 @@ export default function ExcelTable({
                   ))}
                 </select>
               </div>
-
-              <div className="flex items-end">
-                <button
-                  type="submit"
-                  className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold transition flex items-center justify-center gap-1.5 shadow-sm"
-                  id="quick-student-submit"
-                >
-                  <Check className="w-4 h-4" /> Saqlash
-                </button>
-              </div>
             </div>
 
-            <div>
+            {/* If "Boshqa..." is selected, show extra input */}
+            {quickSource === 'Boshqa...' && (
+              <div className="pt-1">
+                <label className="block text-xs font-bold text-blue-700 mb-1">Qanday kelganini yozing *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Masalan: Tashqi reklama, Banner orqali kelgan"
+                  value={quickCustomSource}
+                  onChange={(e) => setQuickCustomSource(e.target.value)}
+                  className="w-full text-xs bg-white rounded-lg border border-blue-300 px-3 py-2 focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-800"
+                  id="quick-student-custom-source"
+                />
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-3 items-center">
               <input
                 type="text"
-                placeholder="Sharh / Izoh (ixiyoriy)"
+                placeholder="Sharh / Izoh (ixtiyoriy)"
                 value={quickStudent.comment}
                 onChange={(e) => setQuickStudent(prev => ({ ...prev, comment: e.target.value }))}
-                className="w-full text-xs bg-white rounded-lg border border-slate-200 px-3 py-1.5 focus:outline-none focus:border-blue-500 text-slate-800"
+                className="flex-1 text-xs bg-white rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:border-blue-500 text-slate-800"
                 id="quick-student-comment"
               />
+              <button
+                type="submit"
+                className="w-full sm:w-auto px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                id="quick-student-submit"
+              >
+                <Check className="w-4 h-4" /> CRM Bazasiga Saqlash
+              </button>
             </div>
           </form>
         )}
@@ -522,142 +621,169 @@ export default function ExcelTable({
 
       {/* Main Excel Table Engine */}
       <div className="overflow-x-auto overflow-y-auto max-h-[600px] w-full select-text border-b border-slate-200">
-        <table className="w-full border-collapse text-left text-sm text-slate-700 min-w-[1450px]">
+        <table className="w-full border-collapse text-left text-sm text-slate-700 min-w-[1700px]">
           <thead>
             <tr className="bg-slate-100 text-slate-600 border-b border-slate-200 font-medium select-none sticky top-0 z-10 text-xs tracking-wider">
               
-              {/* 1. T/R (ID) */}
+              {/* 1. № / T/R (ID) */}
               <th className="px-3 py-3 border-r border-slate-200 w-[110px]">
                 <button
                   type="button"
                   onClick={() => handleSort('id')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
-                  <span className="flex items-center gap-1"><Hash className="w-3.5 h-3.5 text-slate-400" /> T/R (ID)</span>
+                  <span className="flex items-center gap-1"><Hash className="w-3.5 h-3.5 text-slate-400" /> № (ID)</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 2. Ism-familya */}
+              {/* 2. ISM-FAMILYA */}
               <th className="px-4 py-3 border-r border-slate-200 w-[200px]">
                 <button
                   type="button"
                   onClick={() => handleSort('name')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><User className="w-3.5 h-3.5 text-slate-400" /> ISM-FAMILYA</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 3. Yosh */}
+              {/* 3. YOSH */}
               <th className="px-3 py-3 border-r border-slate-200 w-[70px] text-center">
                 <button
                   type="button"
                   onClick={() => handleSort('age')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span>YOSH</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 4. Telefon 1 */}
+              {/* 4. TELEFON 1 */}
               <th className="px-3 py-3 border-r border-slate-200 w-[145px]">
                 <button
                   type="button"
                   onClick={() => handleSort('phone')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> TELEFON 1</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 5. Telefon 2 */}
+              {/* 5. TELEFON 2 */}
               <th className="px-3 py-3 border-r border-slate-200 w-[145px]">
                 <button
                   type="button"
                   onClick={() => handleSort('phone2')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> TELEFON 2</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 6. Fan */}
+              {/* 6. FAN */}
               <th className="px-3 py-3 border-r border-slate-200 w-[150px]">
                 <button
                   type="button"
                   onClick={() => handleSort('subject')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><BookOpen className="w-3.5 h-3.5 text-slate-400" /> FAN</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 7. Ustoz */}
+              {/* 7. USTOZ */}
               <th className="px-3 py-3 border-r border-slate-200 w-[140px]">
                 <button
                   type="button"
                   onClick={() => handleSort('teacher')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><GraduationCap className="w-3.5 h-3.5 text-slate-400" /> USTOZ</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 8. Guruh */}
+              {/* 8. GURUH */}
               <th className="px-3 py-3 border-r border-slate-200 w-[120px]">
                 <button
                   type="button"
                   onClick={() => handleSort('group')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><UserCheck className="w-3.5 h-3.5 text-slate-400" /> GURUH</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 9. Kelish kuni */}
+              {/* 9. KELISH KUNI */}
               <th className="px-3 py-3 border-r border-slate-200 w-[125px]">
                 <button
                   type="button"
                   onClick={() => handleSort('regDate')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-slate-400" /> KELISH KUNI</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 10. Status */}
+              {/* 10. REGISTRATSIYA (Yangi ustun) */}
+              <th className="px-3 py-3 border-r border-slate-200 w-[145px] bg-blue-50/50">
+                <button
+                  type="button"
+                  onClick={() => handleSort('registeredAt')}
+                  className="flex items-center gap-1 hover:text-blue-900 justify-between w-full font-bold text-blue-900 focus:outline-none cursor-pointer"
+                  title="CRMga aynan qachon kiritilgan sana va vaqt (Avtomatik olingan)"
+                >
+                  <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5 text-blue-600" /> REGISTRATSIYA</span>
+                  <ArrowUpDown className="w-3 h-3 text-blue-600" />
+                </button>
+              </th>
+
+              {/* 11. QANDAY KELDI (Yangi ustun) */}
+              <th className="px-3 py-3 border-r border-slate-200 w-[165px] bg-indigo-50/50">
+                <button
+                  type="button"
+                  onClick={() => handleSort('source')}
+                  className="flex items-center gap-1 hover:text-indigo-900 justify-between w-full font-bold text-indigo-900 focus:outline-none cursor-pointer"
+                  title="Kursga qanday kelganligi manbasi"
+                >
+                  <span className="flex items-center gap-1"><Share2 className="w-3.5 h-3.5 text-indigo-600" /> QANDAY KELDI</span>
+                  <ArrowUpDown className="w-3 h-3 text-indigo-600" />
+                </button>
+              </th>
+
+              {/* 12. STATUS */}
               <th className="px-3 py-3 border-r border-slate-200 w-[175px]">
                 <button
                   type="button"
                   onClick={() => handleSort('status')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Tag className="w-3.5 h-3.5 text-slate-400" /> STATUS</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
-              {/* 11. Izoh */}
+              {/* 13. IZOH */}
               <th className="px-3 py-3 border-r border-slate-200 w-[180px]">
                 <button
                   type="button"
                   onClick={() => handleSort('comment')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none"
+                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Info className="w-3.5 h-3.5 text-slate-400" /> IZOH</span>
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </button>
               </th>
 
+              {/* 14. AMAL */}
               <th className="px-3 py-3 text-center w-[90px]">AMAL</th>
             </tr>
           </thead>
@@ -665,24 +791,26 @@ export default function ExcelTable({
           <tbody className="divide-y divide-slate-150">
             {filteredAndSortedStudents.length === 0 ? (
               <tr>
-                <td colSpan={12} className="px-4 py-16 text-center text-slate-400 bg-white select-none">
+                <td colSpan={14} className="px-4 py-16 text-center text-slate-400 bg-white select-none">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <BookOpen className="w-10 h-10 text-slate-300" />
                     <p className="font-semibold text-slate-600">O'quvchi topilmadi</p>
                     <p className="text-xs text-slate-400 max-w-sm">
                       Qidiruv yoki filtrlarni tozalang, yoki "+ Yangi murojaat qo'shish" tugmasini bosing.
                     </p>
-                    {(searchTerm || selectedStatus !== 'all' || selectedSubject !== 'all' || selectedTeacher !== 'all') && (
+                    {(searchTerm || selectedStatus !== 'all' || selectedSubject !== 'all' || selectedTeacher !== 'all' || selectedSourceFilter !== 'all' || selectedPeriod !== 'all') && (
                       <button 
                         onClick={() => {
                           setSearchTerm('');
                           handleStatusChange('all');
                           setSelectedSubject('all');
                           setSelectedTeacher('all');
+                          setSelectedSourceFilter('all');
+                          setSelectedPeriod('all');
                         }}
-                        className="mt-2 text-xs font-semibold text-blue-600 hover:text-blue-800 underline flex items-center gap-1"
+                        className="mt-2 text-xs text-blue-600 hover:text-blue-700 font-semibold cursor-pointer"
                       >
-                        <RefreshCcw className="w-3 h-3" /> Filtrlarni tozalash
+                        Barcha filtrlarni tozalash
                       </button>
                     )}
                   </div>
@@ -690,10 +818,11 @@ export default function ExcelTable({
               </tr>
             ) : (
               filteredAndSortedStudents.map((student, index) => {
+                const displayPhone2 = student.phone2 || student.parentPhone || '';
                 const displaySubject = student.subject || student.course || '—';
-                const displayPhone2 = student.phone2 || student.parentPhone || '—';
                 const displayTeacher = student.teacher || '—';
                 const displayGroup = student.group || '—';
+                const regInfo = getStudentRegistrationDateTime(student);
 
                 return (
                   <tr 
@@ -701,7 +830,7 @@ export default function ExcelTable({
                     className="hover:bg-blue-50/20 group transition ease-in-out border-b border-slate-100 last:border-b-0"
                   >
                     
-                    {/* 1. T/R & ID */}
+                    {/* 1. № / T/R & ID */}
                     <td 
                       onClick={() => setSelectedDetailStudent(student)}
                       className="px-3 py-2 border-r border-slate-100 text-xs text-slate-700 select-none bg-slate-50/80 cursor-pointer hover:bg-blue-50/80 transition"
@@ -751,7 +880,7 @@ export default function ExcelTable({
                               e.stopPropagation();
                               setSelectedDetailStudent(student);
                             }}
-                            className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition"
+                            className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition cursor-pointer"
                             title="Batafsil ma'lumot"
                           >
                             <Eye className="w-3.5 h-3.5" />
@@ -928,6 +1057,7 @@ export default function ExcelTable({
                           ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
                           : 'hover:bg-slate-50/50'
                       }`}
+                      title="Ikki marta bosing: kelish kunini o'zgartirish"
                     >
                       {editableCell?.studentId === student.id && editableCell?.field === 'regDate' ? (
                         <input
@@ -939,16 +1069,65 @@ export default function ExcelTable({
                           className="w-full text-xs bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-mono"
                         />
                       ) : (
-                        <span className="text-xs font-mono text-slate-600">{student.regDate || "—"}</span>
+                        <span className="text-xs font-mono font-semibold text-slate-700">
+                          {formatKelishKuni(student.regDate) || "—"}
+                        </span>
                       )}
                     </td>
 
-                    {/* 10. STATUS */}
+                    {/* 10. REGISTRATSIYA (Avtomatik sana va vaqt, o'zgarmas) */}
+                    <td 
+                      className="px-3 py-2 border-r border-slate-100 bg-blue-50/20 select-none"
+                      title="CRM tizimiga kiritilgan aniq sana va vaqt (Avtomatik olingan, o'zgarmas)"
+                    >
+                      <div className="flex flex-col justify-center leading-tight">
+                        <span className="font-mono text-xs font-bold text-slate-900">
+                          {regInfo.date}
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold text-blue-600 flex items-center gap-1 mt-0.5">
+                          <Clock className="w-2.5 h-2.5 text-blue-500" />
+                          {regInfo.time}
+                        </span>
+                      </div>
+                    </td>
+
+                    {/* 11. QANDAY KELDI (Yangi ustun) */}
+                    <td 
+                      onDoubleClick={() => handleCellDoubleClick(student.id, 'source', student.source || 'Telegram')}
+                      className={`px-3 py-2 border-r border-slate-100 cursor-pointer ${
+                        editableCell?.studentId === student.id && editableCell?.field === 'source' 
+                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                          : 'hover:bg-slate-50/50'
+                      }`}
+                      title="Ikki marta bosing: qanday kelganini o'zgartirish"
+                    >
+                      {editableCell?.studentId === student.id && editableCell?.field === 'source' ? (
+                        <select
+                          value={editValue}
+                          onChange={(e) => setEditValue(e.target.value)}
+                          onBlur={handleSaveCell}
+                          className="w-full text-xs bg-white border border-blue-400 rounded px-1.5 py-1 text-slate-800 font-semibold focus:outline-none cursor-pointer"
+                        >
+                          {LEAD_SOURCES.map(ls => (
+                            <option key={ls} value={ls}>{ls}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="flex items-center justify-between">
+                          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${getSourceBadgeStyle(student.source)}`}>
+                            {student.source || '—'}
+                          </span>
+                          <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                        </div>
+                      )}
+                    </td>
+
+                    {/* 12. STATUS */}
                     <td className="px-3 py-2 border-r border-slate-100">
                       {renderStatusBadge(student)}
                     </td>
 
-                    {/* 11. IZOH / SHARH */}
+                    {/* 13. IZOH / SHARH */}
                     <td 
                       onDoubleClick={() => handleCellDoubleClick(student.id, 'comment', student.comment)}
                       className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
@@ -977,12 +1156,12 @@ export default function ExcelTable({
                       )}
                     </td>
 
-                    {/* ACTIONS */}
+                    {/* 14. AMAL */}
                     <td className="px-2 py-2.5 text-center select-none">
                       <div className="flex items-center justify-center gap-1">
                         <button
                           onClick={() => setSelectedDetailStudent(student)}
-                          className="p-1.5 hover:bg-blue-50 text-blue-600 hover:text-blue-800 rounded transition"
+                          className="p-1.5 hover:bg-blue-50 text-blue-600 hover:text-blue-800 rounded transition cursor-pointer"
                           title="Batafsil ko'rish"
                           id={`view-btn-${student.id}`}
                         >
@@ -994,7 +1173,7 @@ export default function ExcelTable({
                               onDeleteStudent(student.id);
                             }
                           }}
-                          className="p-1.5 hover:bg-rose-50 text-rose-500 hover:text-rose-700 rounded transition"
+                          className="p-1.5 hover:bg-rose-50 text-rose-500 hover:text-rose-700 rounded transition cursor-pointer"
                           title="O'chirish"
                           id={`delete-btn-${student.id}`}
                         >
@@ -1019,7 +1198,15 @@ export default function ExcelTable({
           <span className="hidden sm:inline">O'quvchi ustiga bosing: batafsil ma'lumot, kataklarni ikki marta bosib tahrirlang</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="font-semibold px-2.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px]">
+          <button
+            onClick={() => setShowQuickAdder(!showQuickAdder)}
+            className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
+            id="btn-footer-toggle-quick-adder"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{showQuickAdder ? "Formani yopish" : "+ Yangi murojaat qo'shish"}</span>
+          </button>
+          <span className="font-semibold px-2.5 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px]">
             ● CRM DB Bulutda saqlanmoqda
           </span>
         </div>

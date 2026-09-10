@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
-  Student, StudentStatus, STATUS_OPTIONS, Reminder, 
+  Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES, Reminder, 
   Branch, AuthSession, SuperAdminConfig, DEFAULT_BRANCH_ID, DEFAULT_BRANCH_NAME, DEFAULT_ADMIN_CONFIG
 } from './types';
 import { INITIAL_STUDENTS, INITIAL_REMINDERS } from './initialData';
@@ -9,9 +9,10 @@ import TopStats from './components/TopStats';
 import RemindersSection from './components/RemindersSection';
 import BranchManagementModal from './components/BranchManagementModal';
 import AuthLoginModal from './components/AuthLoginModal';
+import DailyReportModal from './components/DailyReportModal';
 import { 
   FileSpreadsheet, UserPlus, X, Calendar, User, Phone, Check, UserCheck, Clock, Trash2, Cloud, CloudOff, Loader2, BookOpen, GraduationCap, Tag, AlertTriangle, Download, RefreshCw, ShieldCheck, Lock, LogOut, Bell,
-  Building2, ChevronDown, Sparkles
+  Building2, ChevronDown, Sparkles, Share2
 } from 'lucide-react';
 import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -147,6 +148,9 @@ export default function App() {
   // Real-time clock state
   const [currentTime, setCurrentTime] = useState<string>("");
 
+  // Daily Report Modal state
+  const [showDailyReportModal, setShowDailyReportModal] = useState<boolean>(false);
+
   // Student modal manual addition state
   const [showStudentModal, setShowStudentModal] = useState(false);
   const [studentToDelete, setStudentToDelete] = useState<Student | null>(null);
@@ -160,8 +164,11 @@ export default function App() {
     group: '',
     regDate: new Date().toISOString().split('T')[0],
     status: '🟡 Yangi murojaat',
-    comment: ''
+    comment: '',
+    source: 'Telegram'
   });
+  const [modalSource, setModalSource] = useState<string>('Telegram');
+  const [modalCustomSource, setModalCustomSource] = useState<string>('');
   const [modalBranchId, setModalBranchId] = useState<string>(DEFAULT_BRANCH_ID);
 
   useEffect(() => {
@@ -512,9 +519,9 @@ export default function App() {
     }
   };
 
-  // Excel Exports
+  // Excel Exports & Reports
   const handleExportDailyStats = () => {
-    exportDailyStatsToExcel(visibleStudents, reminders);
+    setShowDailyReportModal(true);
   };
 
   const handleExportWeeklyStats = () => {
@@ -561,6 +568,8 @@ export default function App() {
         teacher: studentData.teacher || '',
         group: studentData.group || '',
         regDate: studentData.regDate || new Date().toISOString().split('T')[0],
+        registeredAt: studentData.registeredAt || new Date().toISOString(),
+        source: studentData.source || 'Telegram',
         status: studentData.status || '🟡 Yangi murojaat',
         comment: studentData.comment || '',
         branchId: branchInfo.id,
@@ -587,6 +596,7 @@ export default function App() {
       if (updatedFields.teacher !== undefined) cleanedFields.teacher = updatedFields.teacher;
       if (updatedFields.group !== undefined) cleanedFields.group = updatedFields.group;
       if (updatedFields.regDate !== undefined) cleanedFields.regDate = updatedFields.regDate;
+      if (updatedFields.source !== undefined) cleanedFields.source = updatedFields.source;
       if (updatedFields.status !== undefined) cleanedFields.status = updatedFields.status;
       if (updatedFields.comment !== undefined) cleanedFields.comment = updatedFields.comment;
       if (updatedFields.branchId !== undefined) {
@@ -594,6 +604,7 @@ export default function App() {
         const b = branches.find(br => br.id === updatedFields.branchId);
         if (b) cleanedFields.branchName = b.name;
       }
+      // registeredAt is deliberately not modifiable to preserve immutable audit timestamp
 
       await updateDoc(docRef, cleanedFields);
     } catch (error) {
@@ -635,6 +646,8 @@ export default function App() {
           teacher: imp.teacher || '',
           group: imp.group || '',
           regDate: imp.regDate || new Date().toISOString().split('T')[0],
+          registeredAt: imp.registeredAt || new Date().toISOString(),
+          source: imp.source || 'Telegram',
           status: imp.status || '🟡 Yangi murojaat',
           comment: imp.comment || '',
           branchId: imp.branchId || branchInfo.id,
@@ -745,8 +758,14 @@ export default function App() {
     const targetBranchId = session.role === 'branch' ? (session.branchId || DEFAULT_BRANCH_ID) : (modalBranchId || DEFAULT_BRANCH_ID);
     const branchObj = branches.find(b => b.id === targetBranchId);
 
+    const finalSource = modalSource === 'Boshqa...'
+      ? (modalCustomSource.trim() ? `Boshqa: ${modalCustomSource.trim()}` : 'Boshqa')
+      : modalSource;
+
     handleAddStudent({
       ...newStudent,
+      source: finalSource,
+      registeredAt: new Date().toISOString(),
       branchId: targetBranchId,
       branchName: branchObj?.name || DEFAULT_BRANCH_NAME
     });
@@ -762,8 +781,11 @@ export default function App() {
       group: '',
       regDate: new Date().toISOString().split('T')[0],
       status: '🟡 Yangi murojaat',
-      comment: ''
+      comment: '',
+      source: 'Telegram'
     });
+    setModalSource('Telegram');
+    setModalCustomSource('');
     setShowStudentModal(false);
   };
 
@@ -1221,6 +1243,44 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Kursga qanday keldi field */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Kursga qanday keldi? *</label>
+                <div className="relative">
+                  <Share2 className="absolute left-3 top-2.5 h-4.5 w-4.5 text-slate-400" />
+                  <select
+                    value={modalSource}
+                    onChange={(e) => {
+                      setModalSource(e.target.value);
+                      if (e.target.value !== 'Boshqa...') {
+                        setModalCustomSource('');
+                      }
+                    }}
+                    className="w-full text-sm bg-slate-50 border border-slate-200 focus:border-blue-500 focus:bg-white rounded-lg pl-9 pr-3 py-2 text-slate-800 focus:outline-none transition font-medium cursor-pointer"
+                    id="modal-student-source"
+                  >
+                    {LEAD_SOURCES.map(ls => (
+                      <option key={ls} value={ls}>{ls}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {modalSource === 'Boshqa...' && (
+                  <div className="mt-2">
+                    <label className="block text-[11px] font-bold text-blue-700 mb-1">Qanday kelganini yozing *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Masalan: Tashqi reklama, Banner orqali kelgan"
+                      value={modalCustomSource}
+                      onChange={(e) => setModalCustomSource(e.target.value)}
+                      className="w-full text-xs bg-slate-50 border border-blue-300 focus:bg-white rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 transition"
+                      id="modal-student-custom-source"
+                    />
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Sharh / Izoh</label>
                 <textarea
@@ -1429,6 +1489,14 @@ export default function App() {
         }}
         onMigrateLegacyData={handleMigrateLegacyData}
       />
+
+      {/* 1-Kunlik Registratsiya Hisoboti Modali */}
+      {showDailyReportModal && (
+        <DailyReportModal
+          students={visibleStudents}
+          onClose={() => setShowDailyReportModal(false)}
+        />
+      )}
 
     </div>
   );

@@ -5,6 +5,7 @@ import {
   XCircle, Filter, Bell, Calendar, Sparkles, FileSpreadsheet, Download, Trash2
 } from 'lucide-react';
 import { getSevenDaysAgoDate, getTodayDate } from '../utils/excelExporter';
+import { getStudentRegistrationDateTime } from '../utils/dateUtils';
 
 interface TopStatsProps {
   students: Student[];
@@ -28,8 +29,8 @@ export default function TopStats({
   const total = students.length;
   const todayStr = getTodayDate();
   const sevenDaysAgo = getSevenDaysAgoDate();
-  const dailyStudentsCount = students.filter(s => s.regDate && (s.regDate === todayStr || s.regDate.startsWith(todayStr))).length;
-  const weeklyStudentsCount = students.filter(s => s.regDate && s.regDate >= sevenDaysAgo).length;
+  const dailyStudentsCount = students.filter(s => getStudentRegistrationDateTime(s).ymd === todayStr).length;
+  const weeklyStudentsCount = students.filter(s => getStudentRegistrationDateTime(s).ymd >= sevenDaysAgo).length;
 
   // Calculate breakdown per status
   const counts = STATUS_OPTIONS.reduce((acc, status) => {

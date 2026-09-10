@@ -13,6 +13,17 @@ export const STATUS_OPTIONS: StudentStatus[] = [
   '⚪️ Keyinroq keladi'
 ];
 
+export const LEAD_SOURCES = [
+  'Telegram',
+  'Instagram',
+  'Do‘sti tavsiya qilgan',
+  'O‘qituvchini eshitib kelgan',
+  'Magistrni o‘zi bilardi',
+  'Boshqa...'
+] as const;
+
+export type LeadSource = typeof LEAD_SOURCES[number];
+
 export const DEFAULT_BRANCH_ID = 'guliston1';
 export const DEFAULT_BRANCH_NAME = 'Guliston 1-filial';
 
@@ -55,6 +66,8 @@ export interface Student {
   teacher: string;     // Ustoz
   group: string;       // Guruh
   regDate: string;     // Kelish kuni (YYYY-MM-DD)
+  registeredAt?: string; // Registratsiya qilingan aniq sana va vaqt (ISO yoki 08.09.2026 | 19:11, o'zgarmas)
+  source?: string;     // Kursga qanday kelgani (Telegram, Instagram, Do'sti tavsiya qilgan, etc.)
   status: StudentStatus; // Status (tanlash orqali)
   comment?: string;    // Sharh / Izoh
   branchId?: string;   // Filial ID (agar yo'q bo'lsa avtomatik guliston1)

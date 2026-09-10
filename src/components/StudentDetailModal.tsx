@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { Student, StudentStatus, STATUS_OPTIONS } from '../types';
+import { Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES } from '../types';
 import { 
   X, User, Phone, BookOpen, GraduationCap, UserCheck, Calendar, 
-  Tag, MessageSquare, Trash2, Edit3, Check, PhoneCall, AlertCircle, ExternalLink
+  Tag, MessageSquare, Trash2, Edit3, Check, PhoneCall, AlertCircle, 
+  Clock, Share2, Lock, ShieldCheck
 } from 'lucide-react';
+import { getStudentRegistrationDateTime, formatKelishKuni } from '../utils/dateUtils';
 
 interface StudentDetailModalProps {
   student: Student | null;
@@ -22,9 +24,30 @@ export default function StudentDetailModal({
 
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState<Student>({ ...student });
+  
+  // Custom source state for "Boshqa..." option
+  const initialIsCustom = !!(
+    student.source && 
+    !LEAD_SOURCES.slice(0, 5).includes(student.source as any)
+  );
+  const [selectedSource, setSelectedSource] = useState<string>(
+    initialIsCustom ? 'Boshqa...' : (student.source || 'Telegram')
+  );
+  const [customSourceText, setCustomSourceText] = useState<string>(
+    initialIsCustom ? student.source.replace(/^Boshqa:\s*/i, '') : ''
+  );
 
   const handleSave = () => {
-    onUpdateStudent(student.id, formData);
+    const finalSource = selectedSource === 'Boshqa...'
+      ? (customSourceText.trim() ? `Boshqa: ${customSourceText.trim()}` : 'Boshqa')
+      : selectedSource;
+
+    // Note: registeredAt is NEVER updated to preserve immutability
+    const { registeredAt, ...updatable } = formData;
+    onUpdateStudent(student.id, {
+      ...updatable,
+      source: finalSource
+    });
     setIsEditing(false);
   };
 
@@ -40,6 +63,7 @@ export default function StudentDetailModal({
     }
   };
 
+  const regInfo = getStudentRegistrationDateTime(student);
   const displayPhone2 = student.phone2 || student.parentPhone || '';
   const displaySubject = student.subject || student.course || '';
 
@@ -72,7 +96,7 @@ export default function StudentDetailModal({
 
           <button
             onClick={onClose}
-            className="p-1.5 hover:bg-slate-200/60 text-slate-500 hover:text-slate-900 rounded-lg transition"
+            className="p-1.5 hover:bg-slate-200/60 text-slate-500 hover:text-slate-900 rounded-lg transition cursor-pointer"
             id="btn-close-student-detail-modal"
           >
             <X className="w-5 h-5" />
@@ -107,6 +131,19 @@ export default function StudentDetailModal({
           {isEditing ? (
             /* Editing Form */
             <div className="space-y-4">
+              {/* Immutable Registration Indicator */}
+              <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 text-blue-900">
+                  <Lock className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>
+                    <strong>REGISTRATSIYA (Avtomatik):</strong> {regInfo.display}
+                  </span>
+                </div>
+                <span className="text-[10px] font-semibold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">
+                  O'zgarmas yozuv
+                </span>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block meta mb-1 text-slate-600">Ism-Familiya *</label>
@@ -179,7 +216,7 @@ export default function StudentDetailModal({
                 </div>
 
                 <div>
-                  <label className="block meta mb-1 text-slate-600">Kelish kuni</label>
+                  <label className="block meta mb-1 text-slate-600">Kelish kuni *</label>
                   <input
                     type="date"
                     value={formData.regDate}
@@ -187,6 +224,40 @@ export default function StudentDetailModal({
                     className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-blue-500"
                   />
                 </div>
+              </div>
+
+              {/* Kursga qanday keldi field */}
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                <label className="block meta text-slate-700 font-bold flex items-center gap-1.5">
+                  <Share2 className="w-3.5 h-3.5 text-blue-600" /> Kursga qanday keldi?
+                </label>
+                <select
+                  value={selectedSource}
+                  onChange={(e) => {
+                    setSelectedSource(e.target.value);
+                    if (e.target.value !== 'Boshqa...') {
+                      setCustomSourceText('');
+                    }
+                  }}
+                  className="w-full text-xs bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer"
+                >
+                  {LEAD_SOURCES.map(ls => (
+                    <option key={ls} value={ls}>{ls}</option>
+                  ))}
+                </select>
+
+                {selectedSource === 'Boshqa...' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-blue-700 mb-1">Qanday kelganini yozing *</label>
+                    <input
+                      type="text"
+                      placeholder="Masalan: Tashqi reklama, Banner orqali kelgan"
+                      value={customSourceText}
+                      onChange={(e) => setCustomSourceText(e.target.value)}
+                      className="w-full text-xs bg-white border border-blue-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
@@ -201,14 +272,16 @@ export default function StudentDetailModal({
 
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
+                  type="button"
                   onClick={() => setIsEditing(false)}
-                  className="px-4 py-2 bg-slate-100 border border-slate-300 text-slate-700 hover:bg-slate-200 rounded-lg text-xs font-semibold"
+                  className="px-4 py-2 bg-slate-100 border border-slate-300 text-slate-700 hover:bg-slate-200 rounded-lg text-xs font-semibold cursor-pointer"
                 >
                   Bekor qilish
                 </button>
                 <button
+                  type="button"
                   onClick={handleSave}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
                 >
                   <Check className="w-4 h-4" /> Saqlash
                 </button>
@@ -221,20 +294,47 @@ export default function StudentDetailModal({
               {/* Main Info Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 
-                {/* Yosh */}
+                {/* 1. REGISTRATSIYA (Avtomatik olingan sana va vaqt) */}
+                <div className="p-3.5 rounded-xl bg-blue-50/60 border border-blue-200">
+                  <span className="meta flex items-center gap-1.5 mb-1 text-blue-700 font-bold">
+                    <Clock className="w-3.5 h-3.5 text-blue-600" /> REGISTRATSIYA (Sana va vaqt)
+                  </span>
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <span className="text-sm font-extrabold font-mono text-slate-900">{regInfo.date}</span>
+                    <span className="text-xs font-extrabold font-mono text-blue-600">{regInfo.time}</span>
+                  </div>
+                  <span className="text-[10px] text-blue-600 mt-1 block flex items-center gap-1">
+                    <Lock className="w-2.5 h-2.5" /> Avtomatik qayd etilgan, o'zgarmas
+                  </span>
+                </div>
+
+                {/* 2. QANDAY KELDI */}
+                <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200">
+                  <span className="meta flex items-center gap-1.5 mb-1 text-indigo-700 font-bold">
+                    <Share2 className="w-3.5 h-3.5 text-indigo-600" /> QANDAY KELDI
+                  </span>
+                  <p className="text-sm font-bold text-indigo-900 mt-0.5">
+                    {student.source || 'Ko‘rsatilmagan'}
+                  </p>
+                  <span className="text-[10px] text-indigo-500 mt-1 block">Murojaat manbasi</span>
+                </div>
+
+                {/* 3. KELISH KUNI */}
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="meta flex items-center gap-1.5 mb-1 text-slate-500">
+                    <Calendar className="w-3.5 h-3.5 text-amber-600" /> Kelish kuni
+                  </span>
+                  <p className="text-sm font-semibold text-slate-900 font-mono">
+                    {formatKelishKuni(student.regDate)}
+                  </p>
+                </div>
+
+                {/* 4. Yosh */}
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                   <span className="meta flex items-center gap-1.5 mb-1 text-slate-500">
                     <User className="w-3.5 h-3.5 text-blue-600" /> Yosh
                   </span>
                   <p className="text-sm font-semibold text-slate-900">{student.age ? `${student.age} yosh` : '—'}</p>
-                </div>
-
-                {/* Kelish Kuni */}
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <span className="meta flex items-center gap-1.5 mb-1 text-slate-500">
-                    <Calendar className="w-3.5 h-3.5 text-amber-600" /> Kelish / Murojaat kuni
-                  </span>
-                  <p className="text-sm font-semibold text-slate-900 font-mono">{student.regDate || '—'}</p>
                 </div>
 
                 {/* Telefon 1 */}
@@ -333,20 +433,18 @@ export default function StudentDetailModal({
           </button>
 
           <div className="flex items-center gap-2">
-            {!isEditing && (
+            {!isEditing ? (
               <button
                 onClick={() => setIsEditing(true)}
-                className="px-4 py-2 bg-white border border-slate-300 text-slate-800 hover:bg-slate-100 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
                 id="btn-modal-edit-student"
               >
                 <Edit3 className="w-4 h-4" /> Tahrirlash
               </button>
-            )}
-
+            ) : null}
             <button
               onClick={onClose}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs transition cursor-pointer shadow-xs"
-              id="btn-modal-close-student"
+              className="px-4 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold transition cursor-pointer"
             >
               Yopish
             </button>
