@@ -4,7 +4,8 @@ import {
   getStudentRegistrationDateTime, 
   normalizeToYMD, 
   formatToUzbekDate, 
-  formatKelishKuni 
+  formatKelishKuni,
+  compareStudentsNewestFirst
 } from './dateUtils';
 
 export { formatToUzbekDate, normalizeToYMD };
@@ -67,6 +68,9 @@ export function getDailyRegistrationStats(students: Student[], targetDateYMD?: s
     const regInfo = getStudentRegistrationDateTime(s);
     return regInfo.ymd === selectedYMD;
   });
+
+  // Sort newest registration first
+  dailyStudents.sort(compareStudentsNewestFirst);
 
   let yangiCount = 0;
   let sinovdaCount = 0;
@@ -293,6 +297,9 @@ export function exportWeeklyStatsToExcel(students: Student[], reminders: Reminde
     return reg.ymd >= sevenDaysAgo;
   });
 
+  // Sort newest registration first
+  weeklyStudents.sort(compareStudentsNewestFirst);
+
   const weeklyStatusCounts: Record<string, number> = {};
   STATUS_OPTIONS.forEach(opt => {
     weeklyStatusCounts[opt] = 0;
@@ -359,11 +366,14 @@ export function exportAllStudentsToExcel(students: Student[]) {
   const todayStr = getTodayDate();
   const uzToday = formatToUzbekDate(todayStr);
 
+  // Sort students newest registration first
+  const sortedStudents = [...students].sort(compareStudentsNewestFirst);
+
   const header = [
     '№', 'O‘quvchi', 'Telefon', 'Fan', 'Ustoz', 'Guruh', 'Kelish kuni', 'Registratsiya sanasi', 'Registratsiya vaqti', 'Qanday keldi', 'Status', 'Izoh'
   ];
 
-  const data = students.map((s, idx) => {
+  const data = sortedStudents.map((s, idx) => {
     const reg = getStudentRegistrationDateTime(s);
     return [
       idx + 1,

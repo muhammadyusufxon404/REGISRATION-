@@ -1,13 +1,13 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES } from '../types';
 import { 
-  Plus, Trash2, Search, ArrowUpDown, Info, Check, X, Filter, BookOpen, User, 
+  Plus, Trash2, Search, ArrowUpDown, ArrowDown, ArrowUp, Info, Check, X, Filter, BookOpen, User, 
   Phone, Calendar, Hash, RefreshCcw, Edit3, GraduationCap, UserCheck, Tag, 
   FileSpreadsheet, Download, Eye, Clock, Share2, Lock
 } from 'lucide-react';
 import StudentDetailModal from './StudentDetailModal';
 import { getTodayDate, getSevenDaysAgoDate } from '../utils/excelExporter';
-import { getStudentRegistrationDateTime, formatKelishKuni } from '../utils/dateUtils';
+import { getStudentRegistrationDateTime, formatKelishKuni, compareStudentsNewestFirst } from '../utils/dateUtils';
 
 interface ExcelTableProps {
   students: Student[];
@@ -57,9 +57,9 @@ export default function ExcelTable({
   const [selectedPeriod, setSelectedPeriod] = useState<'all' | 'today' | 'week'>('all');
   const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>('all');
   
-  // Sorting state (default: by ID ascending sequence)
-  const [sortField, setSortField] = useState<keyof Student>('id');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+  // Sorting state (default: Yangilar tepada, eskilar pastda - yangi murojaatlar birinchi)
+  const [sortField, setSortField] = useState<keyof Student>('registeredAt');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
   // Detail modal state
   const [selectedDetailStudent, setSelectedDetailStudent] = useState<Student | null>(null);
@@ -110,8 +110,24 @@ export default function ExcelTable({
       setSortDirection(prev => prev === 'asc' ? 'desc' : 'asc');
     } else {
       setSortField(field);
-      setSortDirection('asc');
+      // For date/time or id fields, default to desc so newest/latest stays on top on first click
+      if (field === 'id' || field === 'registeredAt' || field === 'regDate') {
+        setSortDirection('desc');
+      } else {
+        setSortDirection('asc');
+      }
     }
+  };
+
+  // Dynamic sort direction icon
+  const renderSortIcon = (field: keyof Student) => {
+    if (sortField !== field) {
+      return <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 group-hover:opacity-100 shrink-0" />;
+    }
+    if (sortDirection === 'desc') {
+      return <ArrowDown className="w-3.5 h-3.5 text-blue-600 font-bold shrink-0" />;
+    }
+    return <ArrowUp className="w-3.5 h-3.5 text-blue-600 font-bold shrink-0" />;
   };
 
   // Start cell editing
@@ -208,36 +224,42 @@ export default function ExcelTable({
       result = result.filter(s => getStudentRegistrationDateTime(s).ymd >= sevenDaysAgo);
     }
 
-    // 7. Sort
+    // 7. Sort: Eng yangi qo'shilgan o'quvchi har doim eng tepada
     result.sort((a, b) => {
-      // Custom sort for registeredAt timestamp
+      // Primary custom sort for registeredAt timestamp (Default order: eng yangi murojaat tepada)
       if (sortField === 'registeredAt') {
-        const infoA = getStudentRegistrationDateTime(a);
-        const infoB = getStudentRegistrationDateTime(b);
-        const dtA = `${infoA.ymd} ${infoA.time}`;
-        const dtB = `${infoB.ymd} ${infoB.time}`;
-        return sortDirection === 'asc' ? dtA.localeCompare(dtB) : dtB.localeCompare(dtA);
+        return sortDirection === 'asc'
+          ? compareStudentsNewestFirst(b, a)
+          : compareStudentsNewestFirst(a, b);
+      }
+
+      if (sortField === 'id') {
+        const numA = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+        const numB = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+        if (numA !== numB) {
+          return sortDirection === 'asc' ? numA - numB : numB - numA;
+        }
+        return sortDirection === 'asc'
+          ? compareStudentsNewestFirst(b, a)
+          : compareStudentsNewestFirst(a, b);
       }
 
       let valA = a[sortField] || (sortField === 'subject' ? a.course : sortField === 'phone2' ? a.parentPhone : '');
       let valB = b[sortField] || (sortField === 'subject' ? b.course : sortField === 'phone2' ? b.parentPhone : '');
 
-      if (sortField === 'id') {
-        const numA = parseInt(String(valA).replace(/\D/g, ''), 10) || 0;
-        const numB = parseInt(String(valB).replace(/\D/g, ''), 10) || 0;
-        return sortDirection === 'asc' ? numA - numB : numB - numA;
-      }
-
       if (typeof valA === 'number' && typeof valB === 'number') {
-        return sortDirection === 'asc' ? valA - valB : valB - valA;
+        if (valA !== valB) {
+          return sortDirection === 'asc' ? valA - valB : valB - valA;
+        }
+      } else {
+        const strA = String(valA || '').toLowerCase();
+        const strB = String(valB || '').toLowerCase();
+        if (strA < strB) return sortDirection === 'asc' ? -1 : 1;
+        if (strA > strB) return sortDirection === 'asc' ? 1 : -1;
       }
 
-      const strA = String(valA || '').toLowerCase();
-      const strB = String(valB || '').toLowerCase();
-
-      if (strA < strB) return sortDirection === 'asc' ? -1 : 1;
-      if (strA > strB) return sortDirection === 'asc' ? 1 : -1;
-      return 0;
+      // Default secondary tie-breaker: newest registration on top
+      return compareStudentsNewestFirst(a, b);
     });
 
     return result;
@@ -437,6 +459,36 @@ export default function ExcelTable({
                 ))}
               </select>
             </div>
+
+            {/* Sort Order Toggle (Yangilar tepada / Eskilar pastda) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (sortField !== 'registeredAt' && sortField !== 'id') {
+                  setSortField('registeredAt');
+                  setSortDirection('desc');
+                } else {
+                  setSortDirection(prev => prev === 'desc' ? 'asc' : 'desc');
+                }
+              }}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                sortDirection === 'desc'
+                  ? 'bg-blue-50 border-blue-200 text-blue-800'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+              title="Jadval tartibini o'zgartirish: yangi o'quvchilar tepada yoki pastda"
+              id="btn-toggle-sort-order"
+            >
+              {sortDirection === 'desc' ? (
+                <ArrowDown className="w-3.5 h-3.5 text-blue-600 font-bold" />
+              ) : (
+                <ArrowUp className="w-3.5 h-3.5 text-blue-600 font-bold" />
+              )}
+              <span className="text-slate-500 hidden lg:inline">Tartib:</span>
+              <span className="font-bold">
+                {sortDirection === 'desc' ? "Yangi qo‘shilganlar tepada" : "Eski qo‘shilganlar tepada"}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -633,7 +685,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Hash className="w-3.5 h-3.5 text-slate-400" /> № (ID)</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('id')}
                 </button>
               </th>
 
@@ -645,7 +697,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><User className="w-3.5 h-3.5 text-slate-400" /> ISM-FAMILYA</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('name')}
                 </button>
               </th>
 
@@ -657,7 +709,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span>YOSH</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('age')}
                 </button>
               </th>
 
@@ -669,7 +721,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> TELEFON 1</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('phone')}
                 </button>
               </th>
 
@@ -681,7 +733,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> TELEFON 2</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('phone2')}
                 </button>
               </th>
 
@@ -693,7 +745,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><BookOpen className="w-3.5 h-3.5 text-slate-400" /> FAN</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('subject')}
                 </button>
               </th>
 
@@ -705,7 +757,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><GraduationCap className="w-3.5 h-3.5 text-slate-400" /> USTOZ</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('teacher')}
                 </button>
               </th>
 
@@ -717,7 +769,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><UserCheck className="w-3.5 h-3.5 text-slate-400" /> GURUH</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('group')}
                 </button>
               </th>
 
@@ -729,7 +781,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-slate-400" /> KELISH KUNI</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('regDate')}
                 </button>
               </th>
 
@@ -742,7 +794,7 @@ export default function ExcelTable({
                   title="CRMga aynan qachon kiritilgan sana va vaqt (Avtomatik olingan)"
                 >
                   <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5 text-blue-600" /> REGISTRATSIYA</span>
-                  <ArrowUpDown className="w-3 h-3 text-blue-600" />
+                  {renderSortIcon('registeredAt')}
                 </button>
               </th>
 
@@ -755,7 +807,7 @@ export default function ExcelTable({
                   title="Kursga qanday kelganligi manbasi"
                 >
                   <span className="flex items-center gap-1"><Share2 className="w-3.5 h-3.5 text-indigo-600" /> QANDAY KELDI</span>
-                  <ArrowUpDown className="w-3 h-3 text-indigo-600" />
+                  {renderSortIcon('source')}
                 </button>
               </th>
 
@@ -767,7 +819,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Tag className="w-3.5 h-3.5 text-slate-400" /> STATUS</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('status')}
                 </button>
               </th>
 
@@ -779,7 +831,7 @@ export default function ExcelTable({
                   className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
                 >
                   <span className="flex items-center gap-1"><Info className="w-3.5 h-3.5 text-slate-400" /> IZOH</span>
-                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  {renderSortIcon('comment')}
                 </button>
               </th>
 

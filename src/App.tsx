@@ -17,6 +17,7 @@ import {
 import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { exportDailyStatsToExcel, exportWeeklyStatsToExcel, exportAllStudentsToExcel } from './utils/excelExporter';
+import { compareStudentsNewestFirst } from './utils/dateUtils';
 import { AdminLoginModal, AdminPanelModal } from './components/AdminPanel';
 
 export default function App() {
@@ -190,6 +191,8 @@ export default function App() {
         list.push(docSnap.data() as Student);
       });
       
+      // Strict newest first: eng yangi qo'shilgan o'quvchi doimo eng tepada
+      list.sort(compareStudentsNewestFirst);
       setStudents(list);
       setLoading(false);
       setDbStatus('online');
@@ -370,16 +373,19 @@ export default function App() {
     }
   };
 
-  // Multi-tenant isolated datasets
+  // Multi-tenant isolated datasets (always ordered newest first)
   const visibleStudents = useMemo(() => {
     if (!session) return [];
+    let filtered: Student[] = [];
     if (session.role === 'superadmin') {
-      if (selectedBranchFilter === 'all') return students;
-      return students.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === selectedBranchFilter);
+      if (selectedBranchFilter === 'all') filtered = [...students];
+      else filtered = students.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === selectedBranchFilter);
+    } else {
+      // Branch login sees strictly their own branch data
+      const activeId = session.branchId || DEFAULT_BRANCH_ID;
+      filtered = students.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === activeId);
     }
-    // Branch login sees strictly their own branch data
-    const activeId = session.branchId || DEFAULT_BRANCH_ID;
-    return students.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === activeId);
+    return filtered.sort(compareStudentsNewestFirst);
   }, [students, session, selectedBranchFilter]);
 
   const visibleReminders = useMemo(() => {
