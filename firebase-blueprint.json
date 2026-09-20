@@ -160,6 +160,78 @@
         }
       },
       "required": ["username", "password"]
+    },
+    "TelegramBotConfig": {
+      "title": "TelegramBotConfig",
+      "description": "Telegram bot settings for Rahbar reporting",
+      "type": "object",
+      "properties": {
+        "botToken": {
+          "type": "string",
+          "description": "Telegram Bot API Token"
+        },
+        "rahbarChatId": {
+          "type": "string",
+          "description": "Rahbar Telegram User ID"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether bot is active"
+        },
+        "botUsername": {
+          "type": "string",
+          "description": "Bot username e.g. @MagistrReportBot"
+        },
+        "botFirstName": {
+          "type": "string",
+          "description": "Bot display name"
+        },
+        "lastTestedAt": {
+          "type": "string",
+          "description": "Last tested timestamp"
+        },
+        "lastDailyReportSentAt": {
+          "type": "string",
+          "description": "Date of last 23:59 automatic daily report"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last updated ISO timestamp"
+        }
+      },
+      "required": ["botToken", "isActive"]
+    },
+    "TelegramUser": {
+      "title": "TelegramUser",
+      "description": "Authorized Telegram user for MAGISTR CRM reports",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique user document identifier"
+        },
+        "name": {
+          "type": "string",
+          "description": "Full name of the leader/user"
+        },
+        "telegramId": {
+          "type": "string",
+          "description": "Telegram user chat ID"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role: Rahbar, Bosh direktor, Filial rahbari, etc."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether user is active or blocked"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation date ISO or YYYY-MM-DD"
+        }
+      },
+      "required": ["id", "name", "telegramId", "role", "active", "createdAt"]
     }
   },
   "firestore": {
@@ -178,6 +250,10 @@
     "system_settings/{settingId}": {
       "schema": "SystemSettings",
       "description": "Global system configuration and super admin credentials"
+    },
+    "telegram_users/{userId}": {
+      "schema": "TelegramUser",
+      "description": "Authorized Telegram users collection for multi-leader CRM bot access"
     }
   }
 }

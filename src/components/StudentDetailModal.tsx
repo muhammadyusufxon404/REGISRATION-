@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES } from '../types';
+import { Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES, CALL_STATUS_OPTIONS, CallStatus } from '../types';
 import { 
   X, User, Phone, BookOpen, GraduationCap, UserCheck, Calendar, 
   Tag, MessageSquare, Trash2, Edit3, Check, PhoneCall, AlertCircle, 
@@ -38,6 +38,11 @@ export default function StudentDetailModal({
   );
 
   const handleSave = () => {
+    if (!formData.name?.trim() || !formData.phone?.trim() || !formData.phone2?.trim()) {
+      alert("Iltimos, ism-familiya, telefon 1 va telefon 2 (ikkinchi telefon) raqamlarini to'liq kiriting!");
+      return;
+    }
+
     const finalSource = selectedSource === 'Boshqa...'
       ? (customSourceText.trim() ? `Boshqa: ${customSourceText.trim()}` : 'Boshqa')
       : selectedSource;
@@ -166,9 +171,12 @@ export default function StudentDetailModal({
                 </div>
 
                 <div>
-                  <label className="block meta mb-1 text-slate-600">Telefon 1 *</label>
+                  <label className="block meta mb-1 text-slate-600">
+                    Telefon 1 <span className="text-rose-500 font-bold">*</span>
+                  </label>
                   <input
                     type="text"
+                    required
                     value={formData.phone}
                     onChange={(e) => setFormData(prev => ({ ...prev, phone: e.target.value }))}
                     className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-blue-500"
@@ -176,9 +184,13 @@ export default function StudentDetailModal({
                 </div>
 
                 <div>
-                  <label className="block meta mb-1 text-slate-600">Telefon 2</label>
+                  <label className="block meta mb-1 text-slate-600">
+                    Telefon 2 <span className="text-rose-500 font-bold">* (Majburiy)</span>
+                  </label>
                   <input
                     type="text"
+                    required
+                    placeholder="+998 (90) 111-22-33"
                     value={formData.phone2}
                     onChange={(e) => setFormData(prev => ({ ...prev, phone2: e.target.value }))}
                     className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-blue-500"
@@ -261,6 +273,31 @@ export default function StudentDetailModal({
               </div>
 
               <div>
+                <label className="block meta mb-1 text-slate-600">Qo‘ng‘iroq natijasi</label>
+                <select
+                  value={formData.callStatus || ''}
+                  onChange={(e) => setFormData(prev => ({ ...prev, callStatus: e.target.value as CallStatus }))}
+                  className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-slate-900 font-semibold focus:outline-none focus:border-blue-500"
+                >
+                  <option value="">— Qo‘ng‘iroq holatini tanlang —</option>
+                  {CALL_STATUS_OPTIONS.map(opt => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block meta mb-1 text-slate-600">Qo‘ng‘iroq kommentariyasi</label>
+                <input
+                  type="text"
+                  placeholder="Masalan: Bugun soat 18:00 da keladi"
+                  value={formData.callComment || ''}
+                  onChange={(e) => setFormData(prev => ({ ...prev, callComment: e.target.value }))}
+                  className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <div>
                 <label className="block meta mb-1 text-slate-600">Sharh / Izoh</label>
                 <textarea
                   rows={3}
@@ -293,6 +330,45 @@ export default function StudentDetailModal({
               
               {/* Main Info Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+                {/* QO‘NG‘IROQ NATIJASI VA KOMMENTARIYASI */}
+                <div className={`p-3.5 rounded-xl border col-span-1 sm:col-span-2 ${
+                  student.callStatus === '🟢 Keladi'
+                    ? 'bg-emerald-50/80 border-emerald-200'
+                    : student.callStatus === '🔴 Ko‘tarmadi'
+                    ? 'bg-rose-50/80 border-rose-200'
+                    : student.callStatus === '🟡 Ochiq chiqdi'
+                    ? 'bg-amber-50/80 border-amber-200'
+                    : 'bg-slate-50 border-slate-200'
+                }`}>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="meta flex items-center gap-1.5 font-bold text-slate-700">
+                      <PhoneCall className="w-3.5 h-3.5 text-emerald-600" /> QO‘NG‘IROQ NATIJASI
+                    </span>
+                    {student.callStatus ? (
+                      <span className={`px-2.5 py-0.5 rounded-md text-xs font-bold ${
+                        student.callStatus === '🟢 Keladi'
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                          : student.callStatus === '🔴 Ko‘tarmadi'
+                          ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                          : 'bg-amber-100 text-amber-800 border border-amber-300'
+                      }`}>
+                        {student.callStatus}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400 font-medium">Qo‘ng‘iroq qilinmagan</span>
+                    )}
+                  </div>
+                  {student.callComment ? (
+                    <div className="mt-1.5 p-2 bg-white/90 rounded-lg border border-slate-200/80 text-xs text-slate-800 flex items-start gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>
+                        <strong className="text-slate-600">Kommentariya: </strong>
+                        {student.callComment}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
                 
                 {/* 1. REGISTRATSIYA (Avtomatik olingan sana va vaqt) */}
                 <div className="p-3.5 rounded-xl bg-blue-50/60 border border-blue-200">

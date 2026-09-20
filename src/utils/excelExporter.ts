@@ -199,6 +199,8 @@ export function exportDailyStatsToExcel(students: Student[], targetDate?: string
       'Registratsiya sanasi',
       'Registratsiya vaqti',
       'Qanday keldi',
+      'Qo‘ng‘iroq',
+      'Qo‘ng‘iroq izohi',
       'Status',
       'Izoh'
     ],
@@ -215,6 +217,8 @@ export function exportDailyStatsToExcel(students: Student[], targetDate?: string
         regInfo.date,
         regInfo.time,
         s.source || 'Ko‘rsatilmagan',
+        s.callStatus || '—',
+        s.callComment || '',
         s.status || '🟡 Yangi murojaat',
         s.comment || ''
       ];
@@ -233,6 +237,8 @@ export function exportDailyStatsToExcel(students: Student[], targetDate?: string
     { wch: 20 },  // Registratsiya sanasi
     { wch: 18 },  // Registratsiya vaqti
     { wch: 26 },  // Qanday keldi
+    { wch: 18 },  // Qo'ng'iroq
+    { wch: 30 },  // Qo'ng'iroq izohi
     { wch: 24 },  // Status
     { wch: 32 }   // Izoh
   ];
@@ -249,6 +255,8 @@ export function exportDailyStatsToExcel(students: Student[], targetDate?: string
     'Registratsiya sanasi',
     'Registratsiya vaqti',
     'Qanday keldi',
+    'Qo‘ng‘iroq',
+    'Qo‘ng‘iroq izohi',
     'Status',
     'Izoh'
   ];
@@ -266,6 +274,8 @@ export function exportDailyStatsToExcel(students: Student[], targetDate?: string
       regInfo.date,
       regInfo.time,
       s.source || 'Ko‘rsatilmagan',
+      s.callStatus || '—',
+      s.callComment || '',
       s.status || '🟡 Yangi murojaat',
       s.comment || ''
     ];
@@ -326,7 +336,7 @@ export function exportWeeklyStatsToExcel(students: Student[], reminders: Reminde
   wsStats['!cols'] = [{ wch: 45 }, { wch: 20 }];
 
   const weeklyHeader = [
-    '№', 'O‘quvchi', 'Telefon', 'Fan', 'Ustoz', 'Guruh', 'Kelish kuni', 'Registratsiya sanasi', 'Registratsiya vaqti', 'Qanday keldi', 'Status', 'Izoh'
+    '№', 'O‘quvchi', 'Telefon', 'Fan', 'Ustoz', 'Guruh', 'Kelish kuni', 'Registratsiya sanasi', 'Registratsiya vaqti', 'Qanday keldi', 'Qo‘ng‘iroq', 'Qo‘ng‘iroq izohi', 'Status', 'Izoh'
   ];
 
   const weeklyData = weeklyStudents.map((s, idx) => {
@@ -342,6 +352,8 @@ export function exportWeeklyStatsToExcel(students: Student[], reminders: Reminde
       reg.date,
       reg.time,
       s.source || 'Ko‘rsatilmagan',
+      s.callStatus || '—',
+      s.callComment || '',
       s.status || '🟡 Yangi murojaat',
       s.comment || ''
     ];
@@ -349,7 +361,7 @@ export function exportWeeklyStatsToExcel(students: Student[], reminders: Reminde
 
   const wsWeeklyList = XLSX.utils.aoa_to_sheet([weeklyHeader, ...weeklyData]);
   wsWeeklyList['!cols'] = [
-    { wch: 6 }, { wch: 26 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 14 }, { wch: 16 }, { wch: 20 }, { wch: 18 }, { wch: 26 }, { wch: 24 }, { wch: 32 }
+    { wch: 6 }, { wch: 26 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 14 }, { wch: 16 }, { wch: 20 }, { wch: 18 }, { wch: 26 }, { wch: 18 }, { wch: 30 }, { wch: 24 }, { wch: 32 }
   ];
 
   const wb = XLSX.utils.book_new();
@@ -370,7 +382,7 @@ export function exportAllStudentsToExcel(students: Student[]) {
   const sortedStudents = [...students].sort(compareStudentsNewestFirst);
 
   const header = [
-    '№', 'O‘quvchi', 'Telefon', 'Fan', 'Ustoz', 'Guruh', 'Kelish kuni', 'Registratsiya sanasi', 'Registratsiya vaqti', 'Qanday keldi', 'Status', 'Izoh'
+    '№', 'O‘quvchi', 'Telefon', 'Fan', 'Ustoz', 'Guruh', 'Kelish kuni', 'Registratsiya sanasi', 'Registratsiya vaqti', 'Qanday keldi', 'Qo‘ng‘iroq', 'Qo‘ng‘iroq izohi', 'Status', 'Izoh'
   ];
 
   const data = sortedStudents.map((s, idx) => {
@@ -386,6 +398,8 @@ export function exportAllStudentsToExcel(students: Student[]) {
       reg.date,
       reg.time,
       s.source || 'Ko‘rsatilmagan',
+      s.callStatus || '—',
+      s.callComment || '',
       s.status || '🟡 Yangi murojaat',
       s.comment || ''
     ];
@@ -393,7 +407,7 @@ export function exportAllStudentsToExcel(students: Student[]) {
 
   const ws = XLSX.utils.aoa_to_sheet([header, ...data]);
   ws['!cols'] = [
-    { wch: 6 }, { wch: 26 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 14 }, { wch: 16 }, { wch: 20 }, { wch: 18 }, { wch: 26 }, { wch: 24 }, { wch: 32 }
+    { wch: 6 }, { wch: 26 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 14 }, { wch: 16 }, { wch: 20 }, { wch: 18 }, { wch: 26 }, { wch: 18 }, { wch: 30 }, { wch: 24 }, { wch: 32 }
   ];
 
   const wb = XLSX.utils.book_new();

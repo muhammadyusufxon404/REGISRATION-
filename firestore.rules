@@ -12,6 +12,11 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    // Connection test route for SDK health check
+    match /test/{docId} {
+      allow get: if true;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -56,6 +61,22 @@ service cloud.firestore {
     match /system_settings/{settingId} {
       allow get, list: if true;
       allow create, update, delete: if isValidId(settingId);
+    }
+
+    function isValidTelegramUser(data) {
+      return data.keys().hasAll(['id', 'name', 'telegramId', 'role', 'active'])
+        && data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.telegramId is string && data.telegramId.size() > 0 && data.telegramId.size() <= 64
+        && data.role is string && data.role.size() <= 100
+        && data.active is bool;
+    }
+
+    // Authorized Telegram Users collection rules
+    match /telegram_users/{userId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(userId) && isValidTelegramUser(incoming());
+      allow delete: if isValidId(userId);
     }
   }
 }

@@ -4,7 +4,7 @@ import {
   ShieldCheck, Lock, User, KeyRound, LogOut, Trash2, RefreshCw, 
   FileSpreadsheet, Users, BookOpen, GraduationCap, CheckCircle2, 
   X, AlertTriangle, Eye, EyeOff, Sparkles, Database, Activity,
-  Building2, Plus, Edit2, ArrowRight, Save, Calendar
+  Building2, Plus, Edit2, ArrowRight, Save, Calendar, Bot
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -27,6 +27,7 @@ interface AdminPanelProps {
   onSelectBranchFilter?: (branchId: string) => void;
   onMigrateLegacyData?: () => Promise<{ updatedStudents: number; updatedReminders: number }>;
   onUpdateAdminConfig?: (newConfig: SuperAdminConfig) => Promise<boolean>;
+  onOpenTelegramModal?: () => void;
 }
 
 export function AdminLoginModal({
@@ -168,9 +169,10 @@ export function AdminPanelModal({
   onDeleteBranch,
   onSelectBranchFilter,
   onMigrateLegacyData,
-  onUpdateAdminConfig
+  onUpdateAdminConfig,
+  onOpenTelegramModal
 }: AdminPanelProps & { isOpen: boolean; onClose: () => void }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'academics' | 'branches' | 'security' | 'system'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'academics' | 'branches' | 'telegram' | 'security' | 'system'>('overview');
   const [showAddBranch, setShowAddBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
   const [newBranchUser, setNewBranchUser] = useState('');
@@ -392,6 +394,19 @@ export function AdminPanelModal({
           >
             <Building2 className="w-4 h-4" />
             <span>Filiallar Boshqaruvi ({branches.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('telegram')}
+            className={`py-3 px-4 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'telegram'
+                ? 'border-indigo-600 text-indigo-700 bg-white shadow-xs rounded-t-xl'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+            id="tab-admin-telegram"
+          >
+            <Bot className="w-4 h-4 text-sky-600" />
+            <span>Telegram Bot (Rahbar)</span>
           </button>
 
           <button
@@ -787,6 +802,87 @@ export function AdminPanelModal({
                   >
                     <RefreshCw className="w-3.5 h-3.5 text-indigo-600" />
                     <span>Hozir biriktirish</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB: TELEGRAM BOT SOZLAMALARI */}
+          {activeTab === 'telegram' && (
+            <div className="space-y-6 animate-fade-in">
+              <div className="p-6 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl shadow-md border border-slate-800">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div className="p-3 bg-sky-500/20 text-sky-400 border border-sky-400/30 rounded-2xl shrink-0">
+                      <Bot className="w-7 h-7 text-sky-400" />
+                    </div>
+                    <div>
+                      <h4 className="text-base font-extrabold tracking-tight text-white flex items-center gap-2">
+                        <span>Telegram Bot Sozlamalari (Rahbar Uchun)</span>
+                      </h4>
+                      <p className="text-xs text-slate-300 mt-1 leading-relaxed max-w-xl">
+                        Registratsiya CRM ma'lumotlarini rahbar uchun Telegram bot orqali qulay ko‘rish,
+                        filiallar bo‘yicha statistika va har kuni 23:59 da avtomatik kunlik hisobot yuborish moduli.
+                      </p>
+                    </div>
+                  </div>
+
+                  {onOpenTelegramModal && (
+                    <button
+                      onClick={onOpenTelegramModal}
+                      className="px-4 py-2.5 bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black rounded-xl transition shadow-lg flex items-center gap-1.5 shrink-0 self-start cursor-pointer"
+                      id="btn-open-telegram-from-admin"
+                    >
+                      <Sparkles className="w-4 h-4 text-slate-950" />
+                      <span>Sozlamalarni Boshqarish</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">🔒 Maxfiylik & Xavfsizlik</div>
+                  <div className="text-sm font-extrabold text-slate-900">Faqat Super Admin</div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Oddiy operatorlar yoki filial adminlari bot tokeni va rahbar Telegram ID sini ko‘ra olmaydi.
+                  </p>
+                </div>
+
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">⏰ 23:59 Avtomatik Hisobot</div>
+                  <div className="text-sm font-extrabold text-emerald-700">Har kuni kechasi</div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Toshkent vaqti bilan har kuni 23:59 da barcha filiallar bo‘yicha to‘liq xulosa avtomatik yuboriladi.
+                  </p>
+                </div>
+
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">📊 Jonli Statistika</div>
+                  <div className="text-sm font-extrabold text-indigo-700">Real-Time CRM</div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Bugun, kecha, oxirgi 7 kun, 30 kun va filiallar bo‘yicha batafsil foiz ko‘rsatkichlari.
+                  </p>
+                </div>
+              </div>
+
+              {onOpenTelegramModal && (
+                <div className="p-5 bg-sky-50/80 border border-sky-200/80 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-sky-950">
+                      Telegram Bot Token, Rahbar ID si, Test xabar yuborish va Jonli simulyator
+                    </div>
+                    <div className="text-[11px] text-sky-800 mt-0.5">
+                      Botni ulash yoki uzish uchun maxsus sozlamalar oynasini oching.
+                    </div>
+                  </div>
+                  <button
+                    onClick={onOpenTelegramModal}
+                    className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition shadow-xs flex items-center gap-2 shrink-0 cursor-pointer"
+                  >
+                    <span>⚙️ Bot Sozlamalari Oynasi</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               )}

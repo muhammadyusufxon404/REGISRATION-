@@ -1,9 +1,10 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES } from '../types';
+import { Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES, CALL_STATUS_OPTIONS, CallStatus } from '../types';
 import { 
   Plus, Trash2, Search, ArrowUpDown, ArrowDown, ArrowUp, Info, Check, X, Filter, BookOpen, User, 
   Phone, Calendar, Hash, RefreshCcw, Edit3, GraduationCap, UserCheck, Tag, 
-  FileSpreadsheet, Download, Eye, Clock, Share2, Lock
+  FileSpreadsheet, Download, Eye, Clock, Share2, Lock, PhoneCall, MessageSquare, 
+  SlidersHorizontal, CheckSquare, Square, Sparkles
 } from 'lucide-react';
 import StudentDetailModal from './StudentDetailModal';
 import { getTodayDate, getSevenDaysAgoDate } from '../utils/excelExporter';
@@ -22,6 +23,44 @@ interface ExcelTableProps {
   onExportAllStudents?: () => void;
 }
 
+export const TABLE_COLUMNS = [
+  { key: 'id', label: 'T/R (ID)' },
+  { key: 'name', label: 'Ism-familiya' },
+  { key: 'phone', label: 'Telefon 1' },
+  { key: 'phone2', label: 'Telefon 2' },
+  { key: 'age', label: 'Yosh' },
+  { key: 'subject', label: 'Fan' },
+  { key: 'teacher', label: 'Ustoz' },
+  { key: 'group', label: 'Guruh' },
+  { key: 'regDate', label: 'Kelish kuni' },
+  { key: 'registeredAt', label: 'Registratsiya' },
+  { key: 'source', label: 'Qanday keldi' },
+  { key: 'call', label: 'Qo‘ng‘iroq' },
+  { key: 'status', label: 'Status' },
+  { key: 'comment', label: 'Izoh' },
+  { key: 'actions', label: 'Amal' },
+] as const;
+
+export type ColumnKey = typeof TABLE_COLUMNS[number]['key'];
+
+const DEFAULT_COLUMN_VISIBILITY: Record<string, boolean> = {
+  id: true,
+  name: true,
+  phone: true,
+  phone2: true,
+  age: true,
+  subject: true,
+  teacher: true,
+  group: true,
+  regDate: true,
+  registeredAt: true,
+  source: true,
+  call: true,
+  status: true,
+  comment: true,
+  actions: true,
+};
+
 type EditableCell = {
   studentId: string;
   field: keyof Student;
@@ -39,6 +78,75 @@ export default function ExcelTable({
   onExportWeeklyStats,
   onExportAllStudents
 }: ExcelTableProps) {
+  // Column visibility state persisted in localStorage
+  const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('magistr_crm_column_visibility');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return { ...DEFAULT_COLUMN_VISIBILITY, ...parsed };
+      }
+    } catch (e) {}
+    return DEFAULT_COLUMN_VISIBILITY;
+  });
+
+  const [showColumnsModal, setShowColumnsModal] = useState(false);
+
+  const toggleColumn = (key: string) => {
+    setColumnVisibility(prev => {
+      const updated = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('magistr_crm_column_visibility', JSON.stringify(updated));
+      } catch (e) {}
+      return updated;
+    });
+  };
+
+  const setAllColumns = (val: boolean) => {
+    const updated: Record<string, boolean> = {};
+    TABLE_COLUMNS.forEach(col => {
+      updated[col.key] = val;
+    });
+    if (!val) {
+      updated.name = true; // keep name visible
+    }
+    setColumnVisibility(updated);
+    try {
+      localStorage.setItem('magistr_crm_column_visibility', JSON.stringify(updated));
+    } catch (e) {}
+  };
+
+  const resetDefaultColumns = () => {
+    setColumnVisibility(DEFAULT_COLUMN_VISIBILITY);
+    try {
+      localStorage.setItem('magistr_crm_column_visibility', JSON.stringify(DEFAULT_COLUMN_VISIBILITY));
+    } catch (e) {}
+  };
+
+  const visibleColumnCount = useMemo(() => {
+    return TABLE_COLUMNS.filter(col => columnVisibility[col.key] !== false).length;
+  }, [columnVisibility]);
+
+  // Call comment modal state
+  const [callModalStudent, setCallModalStudent] = useState<Student | null>(null);
+  const [callModalStatus, setCallModalStatus] = useState<string>('');
+  const [callModalComment, setCallModalComment] = useState<string>('');
+
+  const openCallModal = (student: Student) => {
+    setCallModalStudent(student);
+    setCallModalStatus(student.callStatus || '');
+    setCallModalComment(student.callComment || '');
+  };
+
+  const handleSaveCallModal = () => {
+    if (!callModalStudent) return;
+    onUpdateStudent(callModalStudent.id, {
+      callStatus: callModalStatus,
+      callComment: callModalComment.trim()
+    });
+    setCallModalStudent(null);
+  };
+
   // Search state
   const [searchTerm, setSearchTerm] = useState('');
   
@@ -155,6 +263,12 @@ export default function ExcelTable({
       parsedValue = Math.max(1, parseInt(editValue, 10) || 16);
     }
 
+    if ((field === 'phone' || field === 'phone2') && !parsedValue) {
+      alert(`Telefon ${field === 'phone' ? '1' : '2'} raqamini bo'sh qoldirib bo'lmaydi! Har ikkala raqam ham majburiy.`);
+      setEditableCell(null);
+      return;
+    }
+
     onUpdateStudent(studentId, { [field]: parsedValue });
     setEditableCell(null);
   };
@@ -184,8 +298,10 @@ export default function ExcelTable({
         const statusMatch = (s.status || '').toLowerCase().includes(lower);
         const sourceMatch = (s.source || '').toLowerCase().includes(lower);
         const commentMatch = (s.comment || '').toLowerCase().includes(lower);
+        const callStatusMatch = (s.callStatus || '').toLowerCase().includes(lower);
+        const callCommentMatch = (s.callComment || '').toLowerCase().includes(lower);
         const idMatch = s.id?.toLowerCase().includes(lower);
-        return nameMatch || phoneMatch || phone2Match || subjectMatch || teacherMatch || groupMatch || statusMatch || sourceMatch || commentMatch || idMatch;
+        return nameMatch || phoneMatch || phone2Match || subjectMatch || teacherMatch || groupMatch || statusMatch || sourceMatch || commentMatch || callStatusMatch || callCommentMatch || idMatch;
       });
     }
 
@@ -233,6 +349,15 @@ export default function ExcelTable({
           : compareStudentsNewestFirst(a, b);
       }
 
+      if (sortField === 'callStatus') {
+        const valA = String(a.callStatus || '').toLowerCase();
+        const valB = String(b.callStatus || '').toLowerCase();
+        if (valA !== valB) {
+          return sortDirection === 'asc' ? (valA < valB ? -1 : 1) : (valA > valB ? -1 : 1);
+        }
+        return compareStudentsNewestFirst(a, b);
+      }
+
       if (sortField === 'id') {
         const numA = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
         const numB = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
@@ -268,8 +393,8 @@ export default function ExcelTable({
   // Handle Quick Add Submit
   const handleQuickAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickStudent.name.trim()) {
-      alert("Iltimos, ism-familyani kiriting!");
+    if (!quickStudent.name.trim() || !quickStudent.phone.trim() || !quickStudent.phone2.trim()) {
+      alert("Iltimos, ism-familiya, telefon 1 va telefon 2 (ikkinchi telefon) raqamlarini to'liq kiriting!");
       return;
     }
 
@@ -489,6 +614,21 @@ export default function ExcelTable({
                 {sortDirection === 'desc' ? "Yangi qo‘shilganlar tepada" : "Eski qo‘shilganlar tepada"}
               </span>
             </button>
+
+            {/* USTUNLAR sozlash tugmasi */}
+            <button
+              type="button"
+              onClick={() => setShowColumnsModal(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-700 text-xs font-bold transition cursor-pointer shadow-2xs hover:border-slate-300"
+              title="Jadvaldagi ustunlarni ko'rsatish yoki yashirish"
+              id="btn-columns-settings-modal"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+              <span>USTUNLAR</span>
+              <span className="bg-blue-50 text-blue-700 text-[11px] font-mono px-1.5 py-0.5 rounded-md font-bold">
+                {visibleColumnCount}/{TABLE_COLUMNS.length}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -540,9 +680,12 @@ export default function ExcelTable({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Telefon 2</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Telefon 2 <span className="text-rose-500 font-bold">*</span>
+                </label>
                 <input
                   type="text"
+                  required
                   placeholder="+998 (90) 987-65-43"
                   value={quickStudent.phone2}
                   onChange={(e) => setQuickStudent(prev => ({ ...prev, phone2: e.target.value }))}
@@ -678,172 +821,217 @@ export default function ExcelTable({
             <tr className="bg-slate-100 text-slate-600 border-b border-slate-200 font-medium select-none sticky top-0 z-10 text-xs tracking-wider">
               
               {/* 1. № / T/R (ID) */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[110px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('id')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><Hash className="w-3.5 h-3.5 text-slate-400" /> № (ID)</span>
-                  {renderSortIcon('id')}
-                </button>
-              </th>
+              {columnVisibility.id && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[110px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('id')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><Hash className="w-3.5 h-3.5 text-slate-400" /> № (ID)</span>
+                    {renderSortIcon('id')}
+                  </button>
+                </th>
+              )}
 
               {/* 2. ISM-FAMILYA */}
-              <th className="px-4 py-3 border-r border-slate-200 w-[200px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('name')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><User className="w-3.5 h-3.5 text-slate-400" /> ISM-FAMILYA</span>
-                  {renderSortIcon('name')}
-                </button>
-              </th>
+              {columnVisibility.name && (
+                <th className="px-4 py-3 border-r border-slate-200 w-[200px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('name')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><User className="w-3.5 h-3.5 text-slate-400" /> ISM-FAMILYA</span>
+                    {renderSortIcon('name')}
+                  </button>
+                </th>
+              )}
 
               {/* 3. YOSH */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[70px] text-center">
-                <button
-                  type="button"
-                  onClick={() => handleSort('age')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span>YOSH</span>
-                  {renderSortIcon('age')}
-                </button>
-              </th>
+              {columnVisibility.age && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[70px] text-center">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('age')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span>YOSH</span>
+                    {renderSortIcon('age')}
+                  </button>
+                </th>
+              )}
 
               {/* 4. TELEFON 1 */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[145px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('phone')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> TELEFON 1</span>
-                  {renderSortIcon('phone')}
-                </button>
-              </th>
+              {columnVisibility.phone && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[145px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('phone')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> TELEFON 1</span>
+                    {renderSortIcon('phone')}
+                  </button>
+                </th>
+              )}
 
               {/* 5. TELEFON 2 */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[145px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('phone2')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> TELEFON 2</span>
-                  {renderSortIcon('phone2')}
-                </button>
-              </th>
+              {columnVisibility.phone2 && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[145px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('phone2')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> TELEFON 2</span>
+                    {renderSortIcon('phone2')}
+                  </button>
+                </th>
+              )}
 
               {/* 6. FAN */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[150px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('subject')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><BookOpen className="w-3.5 h-3.5 text-slate-400" /> FAN</span>
-                  {renderSortIcon('subject')}
-                </button>
-              </th>
+              {columnVisibility.subject && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[150px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('subject')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><BookOpen className="w-3.5 h-3.5 text-slate-400" /> FAN</span>
+                    {renderSortIcon('subject')}
+                  </button>
+                </th>
+              )}
 
               {/* 7. USTOZ */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[140px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('teacher')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><GraduationCap className="w-3.5 h-3.5 text-slate-400" /> USTOZ</span>
-                  {renderSortIcon('teacher')}
-                </button>
-              </th>
+              {columnVisibility.teacher && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[140px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('teacher')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><GraduationCap className="w-3.5 h-3.5 text-slate-400" /> USTOZ</span>
+                    {renderSortIcon('teacher')}
+                  </button>
+                </th>
+              )}
 
               {/* 8. GURUH */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[120px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('group')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><UserCheck className="w-3.5 h-3.5 text-slate-400" /> GURUH</span>
-                  {renderSortIcon('group')}
-                </button>
-              </th>
+              {columnVisibility.group && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[120px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('group')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><UserCheck className="w-3.5 h-3.5 text-slate-400" /> GURUH</span>
+                    {renderSortIcon('group')}
+                  </button>
+                </th>
+              )}
 
               {/* 9. KELISH KUNI */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[125px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('regDate')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-slate-400" /> KELISH KUNI</span>
-                  {renderSortIcon('regDate')}
-                </button>
-              </th>
+              {columnVisibility.regDate && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[125px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('regDate')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-slate-400" /> KELISH KUNI</span>
+                    {renderSortIcon('regDate')}
+                  </button>
+                </th>
+              )}
 
-              {/* 10. REGISTRATSIYA (Yangi ustun) */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[145px] bg-blue-50/50">
-                <button
-                  type="button"
-                  onClick={() => handleSort('registeredAt')}
-                  className="flex items-center gap-1 hover:text-blue-900 justify-between w-full font-bold text-blue-900 focus:outline-none cursor-pointer"
-                  title="CRMga aynan qachon kiritilgan sana va vaqt (Avtomatik olingan)"
-                >
-                  <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5 text-blue-600" /> REGISTRATSIYA</span>
-                  {renderSortIcon('registeredAt')}
-                </button>
-              </th>
+              {/* 10. REGISTRATSIYA */}
+              {columnVisibility.registeredAt && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[145px] bg-blue-50/50">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('registeredAt')}
+                    className="flex items-center gap-1 hover:text-blue-900 justify-between w-full font-bold text-blue-900 focus:outline-none cursor-pointer"
+                    title="CRMga aynan qachon kiritilgan sana va vaqt (Avtomatik olingan)"
+                  >
+                    <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5 text-blue-600" /> REGISTRATSIYA</span>
+                    {renderSortIcon('registeredAt')}
+                  </button>
+                </th>
+              )}
 
-              {/* 11. QANDAY KELDI (Yangi ustun) */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[165px] bg-indigo-50/50">
-                <button
-                  type="button"
-                  onClick={() => handleSort('source')}
-                  className="flex items-center gap-1 hover:text-indigo-900 justify-between w-full font-bold text-indigo-900 focus:outline-none cursor-pointer"
-                  title="Kursga qanday kelganligi manbasi"
-                >
-                  <span className="flex items-center gap-1"><Share2 className="w-3.5 h-3.5 text-indigo-600" /> QANDAY KELDI</span>
-                  {renderSortIcon('source')}
-                </button>
-              </th>
+              {/* 11. QANDAY KELDI */}
+              {columnVisibility.source && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[165px] bg-indigo-50/50">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('source')}
+                    className="flex items-center gap-1 hover:text-indigo-900 justify-between w-full font-bold text-indigo-900 focus:outline-none cursor-pointer"
+                    title="Kursga qanday kelganligi manbasi"
+                  >
+                    <span className="flex items-center gap-1"><Share2 className="w-3.5 h-3.5 text-indigo-600" /> QANDAY KELDI</span>
+                    {renderSortIcon('source')}
+                  </button>
+                </th>
+              )}
 
-              {/* 12. STATUS */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[175px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('status')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><Tag className="w-3.5 h-3.5 text-slate-400" /> STATUS</span>
-                  {renderSortIcon('status')}
-                </button>
-              </th>
+              {/* 12. QO‘NG‘IROQ (Yangi ustun) */}
+              {columnVisibility.call && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[220px] bg-emerald-50/50">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('callStatus')}
+                    className="flex items-center gap-1 hover:text-emerald-900 justify-between w-full font-bold text-emerald-900 focus:outline-none cursor-pointer"
+                    title="Qo'ng'iroq natijasi va sharhi"
+                  >
+                    <span className="flex items-center gap-1">
+                      <PhoneCall className="w-3.5 h-3.5 text-emerald-600" /> QO‘NG‘IROQ
+                    </span>
+                    {renderSortIcon('callStatus')}
+                  </button>
+                </th>
+              )}
 
-              {/* 13. IZOH */}
-              <th className="px-3 py-3 border-r border-slate-200 w-[180px]">
-                <button
-                  type="button"
-                  onClick={() => handleSort('comment')}
-                  className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
-                >
-                  <span className="flex items-center gap-1"><Info className="w-3.5 h-3.5 text-slate-400" /> IZOH</span>
-                  {renderSortIcon('comment')}
-                </button>
-              </th>
+              {/* 13. STATUS */}
+              {columnVisibility.status && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[175px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('status')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><Tag className="w-3.5 h-3.5 text-slate-400" /> STATUS</span>
+                    {renderSortIcon('status')}
+                  </button>
+                </th>
+              )}
 
-              {/* 14. AMAL */}
-              <th className="px-3 py-3 text-center w-[90px]">AMAL</th>
+              {/* 14. IZOH */}
+              {columnVisibility.comment && (
+                <th className="px-3 py-3 border-r border-slate-200 w-[180px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('comment')}
+                    className="flex items-center gap-1 hover:text-slate-900 justify-between w-full font-bold focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1"><Info className="w-3.5 h-3.5 text-slate-400" /> IZOH</span>
+                    {renderSortIcon('comment')}
+                  </button>
+                </th>
+              )}
+
+              {/* 15. AMAL */}
+              {columnVisibility.actions && (
+                <th className="px-3 py-3 text-center w-[90px]">AMAL</th>
+              )}
             </tr>
           </thead>
           
           <tbody className="divide-y divide-slate-150">
             {filteredAndSortedStudents.length === 0 ? (
               <tr>
-                <td colSpan={14} className="px-4 py-16 text-center text-slate-400 bg-white select-none">
+                <td colSpan={visibleColumnCount || 1} className="px-4 py-16 text-center text-slate-400 bg-white select-none">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <BookOpen className="w-10 h-10 text-slate-300" />
                     <p className="font-semibold text-slate-600">O'quvchi topilmadi</p>
@@ -883,356 +1071,438 @@ export default function ExcelTable({
                   >
                     
                     {/* 1. № / T/R & ID */}
-                    <td 
-                      onClick={() => setSelectedDetailStudent(student)}
-                      className="px-3 py-2 border-r border-slate-100 text-xs text-slate-700 select-none bg-slate-50/80 cursor-pointer hover:bg-blue-50/80 transition"
-                      title="Batafsil ma'lumotni ko'rish"
-                    >
-                      <div className="flex flex-col justify-center">
-                        <span className="font-extrabold text-slate-900 text-xs font-mono">№ {index + 1}</span>
-                        <span className="text-[10px] text-blue-600 font-medium font-mono">{student.id}</span>
-                      </div>
-                    </td>
+                    {columnVisibility.id && (
+                      <td 
+                        onClick={() => setSelectedDetailStudent(student)}
+                        className="px-3 py-2 border-r border-slate-100 text-xs text-slate-700 select-none bg-slate-50/80 cursor-pointer hover:bg-blue-50/80 transition"
+                        title="Batafsil ma'lumotni ko'rish"
+                      >
+                        <div className="flex flex-col justify-center">
+                          <span className="font-extrabold text-slate-900 text-xs font-mono">№ {index + 1}</span>
+                          <span className="text-[10px] text-blue-600 font-medium font-mono">{student.id}</span>
+                        </div>
+                      </td>
+                    )}
 
                     {/* 2. ISM-FAMILYA */}
-                    <td 
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        handleCellDoubleClick(student.id, 'name', student.name);
-                      }}
-                      onClick={() => {
-                        if (!editableCell) {
-                          setSelectedDetailStudent(student);
-                        }
-                      }}
-                      className={`px-4 py-2.5 border-r border-slate-100 cursor-pointer ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'name' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-blue-50/50'
-                      }`}
-                      title="Ustiga bosing: batafsil ma'lumot | Ikki marta bosing: tahrirlash"
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'name' ? (
-                        <input
-                          ref={editInputRef}
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          onKeyDown={handleKeyDown}
-                          className="w-full text-sm bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-bold"
-                        />
-                      ) : (
-                        <div className="flex items-center justify-between group/name">
-                          <span className="font-bold text-slate-900 group-hover/name:text-blue-600 group-hover/name:underline transition flex items-center gap-1.5">
-                            {student.name}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedDetailStudent(student);
-                            }}
-                            className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition cursor-pointer"
-                            title="Batafsil ma'lumot"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </td>
+                    {columnVisibility.name && (
+                      <td 
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          handleCellDoubleClick(student.id, 'name', student.name);
+                        }}
+                        onClick={() => {
+                          if (!editableCell) {
+                            setSelectedDetailStudent(student);
+                          }
+                        }}
+                        className={`px-4 py-2.5 border-r border-slate-100 cursor-pointer ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'name' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-blue-50/50'
+                        }`}
+                        title="Ustiga bosing: batafsil ma'lumot | Ikki marta bosing: tahrirlash"
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'name' ? (
+                          <input
+                            ref={editInputRef}
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            onKeyDown={handleKeyDown}
+                            className="w-full text-sm bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-bold"
+                          />
+                        ) : (
+                          <div className="flex items-center justify-between group/name">
+                            <span className="font-bold text-slate-900 group-hover/name:text-blue-600 group-hover/name:underline transition flex items-center gap-1.5">
+                              {student.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedDetailStudent(student);
+                              }}
+                              className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition cursor-pointer"
+                              title="Batafsil ma'lumot"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    )}
 
                     {/* 3. YOSH */}
-                    <td 
-                      onDoubleClick={() => handleCellDoubleClick(student.id, 'age', student.age)}
-                      className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer text-center ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'age' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-slate-50/50'
-                      }`}
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'age' ? (
-                        <input
-                          ref={editInputRef}
-                          type="number"
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          onKeyDown={handleKeyDown}
-                          className="w-full text-sm text-center bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-semibold"
-                        />
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">
-                          {student.age || '—'}
-                        </span>
-                      )}
-                    </td>
+                    {columnVisibility.age && (
+                      <td 
+                        onDoubleClick={() => handleCellDoubleClick(student.id, 'age', student.age)}
+                        className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer text-center ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'age' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-slate-50/50'
+                        }`}
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'age' ? (
+                          <input
+                            ref={editInputRef}
+                            type="number"
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            onKeyDown={handleKeyDown}
+                            className="w-full text-sm text-center bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-semibold"
+                          />
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">
+                            {student.age || '—'}
+                          </span>
+                        )}
+                      </td>
+                    )}
 
                     {/* 4. TELEFON 1 */}
-                    <td 
-                      onDoubleClick={() => handleCellDoubleClick(student.id, 'phone', student.phone)}
-                      className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'phone' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-slate-50/50'
-                      }`}
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'phone' ? (
-                        <input
-                          ref={editInputRef}
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          onKeyDown={handleKeyDown}
-                          className="w-full text-xs font-mono bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-semibold"
-                        />
-                      ) : (
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono text-xs text-slate-800 font-semibold">{student.phone || "—"}</span>
-                          <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        </div>
-                      )}
-                    </td>
+                    {columnVisibility.phone && (
+                      <td 
+                        onDoubleClick={() => handleCellDoubleClick(student.id, 'phone', student.phone)}
+                        className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'phone' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-slate-50/50'
+                        }`}
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'phone' ? (
+                          <input
+                            ref={editInputRef}
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            onKeyDown={handleKeyDown}
+                            className="w-full text-xs font-mono bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-semibold"
+                          />
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-xs text-slate-800 font-semibold">{student.phone || "—"}</span>
+                            <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                          </div>
+                        )}
+                      </td>
+                    )}
 
                     {/* 5. TELEFON 2 */}
-                    <td 
-                      onDoubleClick={() => handleCellDoubleClick(student.id, 'phone2', displayPhone2)}
-                      className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'phone2' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-slate-50/50'
-                      }`}
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'phone2' ? (
-                        <input
-                          ref={editInputRef}
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          onKeyDown={handleKeyDown}
-                          className="w-full text-xs font-mono bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800"
-                        />
-                      ) : (
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono text-xs text-slate-600">{displayPhone2}</span>
-                          <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        </div>
-                      )}
-                    </td>
+                    {columnVisibility.phone2 && (
+                      <td 
+                        onDoubleClick={() => handleCellDoubleClick(student.id, 'phone2', displayPhone2)}
+                        className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'phone2' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-slate-50/50'
+                        }`}
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'phone2' ? (
+                          <input
+                            ref={editInputRef}
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            onKeyDown={handleKeyDown}
+                            className="w-full text-xs font-mono bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800"
+                          />
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-xs text-slate-600">{displayPhone2}</span>
+                            <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                          </div>
+                        )}
+                      </td>
+                    )}
 
                     {/* 6. FAN */}
-                    <td 
-                      onDoubleClick={() => handleCellDoubleClick(student.id, 'subject', displaySubject)}
-                      className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'subject' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-slate-50/50'
-                      }`}
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'subject' ? (
-                        <input
-                          ref={editInputRef}
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          onKeyDown={handleKeyDown}
-                          className="w-full text-sm bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-semibold"
-                        />
-                      ) : (
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-100/50">
-                            {displaySubject}
-                          </span>
-                          <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        </div>
-                      )}
-                    </td>
+                    {columnVisibility.subject && (
+                      <td 
+                        onDoubleClick={() => handleCellDoubleClick(student.id, 'subject', displaySubject)}
+                        className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'subject' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-slate-50/50'
+                        }`}
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'subject' ? (
+                          <input
+                            ref={editInputRef}
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            onKeyDown={handleKeyDown}
+                            className="w-full text-sm bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-semibold"
+                          />
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-100/50">
+                              {displaySubject}
+                            </span>
+                            <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                          </div>
+                        )}
+                      </td>
+                    )}
 
                     {/* 7. USTOZ */}
-                    <td 
-                      onDoubleClick={() => handleCellDoubleClick(student.id, 'teacher', displayTeacher)}
-                      className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'teacher' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-slate-50/50'
-                      }`}
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'teacher' ? (
-                        <input
-                          ref={editInputRef}
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          onKeyDown={handleKeyDown}
-                          className="w-full text-sm bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800"
-                        />
-                      ) : (
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs text-slate-700 font-medium">{displayTeacher}</span>
-                          <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        </div>
-                      )}
-                    </td>
+                    {columnVisibility.teacher && (
+                      <td 
+                        onDoubleClick={() => handleCellDoubleClick(student.id, 'teacher', displayTeacher)}
+                        className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'teacher' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-slate-50/50'
+                        }`}
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'teacher' ? (
+                          <input
+                            ref={editInputRef}
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            onKeyDown={handleKeyDown}
+                            className="w-full text-sm bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800"
+                          />
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs text-slate-700 font-medium">{displayTeacher}</span>
+                            <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                          </div>
+                        )}
+                      </td>
+                    )}
 
                     {/* 8. GURUH */}
-                    <td 
-                      onDoubleClick={() => handleCellDoubleClick(student.id, 'group', displayGroup)}
-                      className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'group' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-slate-50/50'
-                      }`}
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'group' ? (
-                        <input
-                          ref={editInputRef}
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          onKeyDown={handleKeyDown}
-                          className="w-full text-sm bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-semibold"
-                        />
-                      ) : (
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
-                            {displayGroup}
-                          </span>
-                          <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        </div>
-                      )}
-                    </td>
+                    {columnVisibility.group && (
+                      <td 
+                        onDoubleClick={() => handleCellDoubleClick(student.id, 'group', displayGroup)}
+                        className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'group' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-slate-50/50'
+                        }`}
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'group' ? (
+                          <input
+                            ref={editInputRef}
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            onKeyDown={handleKeyDown}
+                            className="w-full text-sm bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-semibold"
+                          />
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                              {displayGroup}
+                            </span>
+                            <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                          </div>
+                        )}
+                      </td>
+                    )}
 
                     {/* 9. KELISH KUNI */}
-                    <td 
-                      onDoubleClick={() => handleCellDoubleClick(student.id, 'regDate', student.regDate)}
-                      className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'regDate' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-slate-50/50'
-                      }`}
-                      title="Ikki marta bosing: kelish kunini o'zgartirish"
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'regDate' ? (
-                        <input
-                          ref={editInputRef}
-                          type="date"
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          className="w-full text-xs bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-mono"
-                        />
-                      ) : (
-                        <span className="text-xs font-mono font-semibold text-slate-700">
-                          {formatKelishKuni(student.regDate) || "—"}
-                        </span>
-                      )}
-                    </td>
+                    {columnVisibility.regDate && (
+                      <td 
+                        onDoubleClick={() => handleCellDoubleClick(student.id, 'regDate', student.regDate)}
+                        className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'regDate' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-slate-50/50'
+                        }`}
+                        title="Ikki marta bosing: kelish kunini o'zgartirish"
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'regDate' ? (
+                          <input
+                            ref={editInputRef}
+                            type="date"
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            className="w-full text-xs bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-mono"
+                          />
+                        ) : (
+                          <span className="text-xs font-mono font-semibold text-slate-700">
+                            {formatKelishKuni(student.regDate) || "—"}
+                          </span>
+                        )}
+                      </td>
+                    )}
 
                     {/* 10. REGISTRATSIYA (Avtomatik sana va vaqt, o'zgarmas) */}
-                    <td 
-                      className="px-3 py-2 border-r border-slate-100 bg-blue-50/20 select-none"
-                      title="CRM tizimiga kiritilgan aniq sana va vaqt (Avtomatik olingan, o'zgarmas)"
-                    >
-                      <div className="flex flex-col justify-center leading-tight">
-                        <span className="font-mono text-xs font-bold text-slate-900">
-                          {regInfo.date}
-                        </span>
-                        <span className="font-mono text-[11px] font-semibold text-blue-600 flex items-center gap-1 mt-0.5">
-                          <Clock className="w-2.5 h-2.5 text-blue-500" />
-                          {regInfo.time}
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* 11. QANDAY KELDI (Yangi ustun) */}
-                    <td 
-                      onDoubleClick={() => handleCellDoubleClick(student.id, 'source', student.source || 'Telegram')}
-                      className={`px-3 py-2 border-r border-slate-100 cursor-pointer ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'source' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-slate-50/50'
-                      }`}
-                      title="Ikki marta bosing: qanday kelganini o'zgartirish"
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'source' ? (
-                        <select
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          className="w-full text-xs bg-white border border-blue-400 rounded px-1.5 py-1 text-slate-800 font-semibold focus:outline-none cursor-pointer"
-                        >
-                          {LEAD_SOURCES.map(ls => (
-                            <option key={ls} value={ls}>{ls}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <div className="flex items-center justify-between">
-                          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${getSourceBadgeStyle(student.source)}`}>
-                            {student.source || '—'}
+                    {columnVisibility.registeredAt && (
+                      <td 
+                        className="px-3 py-2 border-r border-slate-100 bg-blue-50/20 select-none"
+                        title="CRM tizimiga kiritilgan aniq sana va vaqt (Avtomatik olingan, o'zgarmas)"
+                      >
+                        <div className="flex flex-col justify-center leading-tight">
+                          <span className="font-mono text-xs font-bold text-slate-900">
+                            {regInfo.date}
                           </span>
-                          <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        </div>
-                      )}
-                    </td>
-
-                    {/* 12. STATUS */}
-                    <td className="px-3 py-2 border-r border-slate-100">
-                      {renderStatusBadge(student)}
-                    </td>
-
-                    {/* 13. IZOH / SHARH */}
-                    <td 
-                      onDoubleClick={() => handleCellDoubleClick(student.id, 'comment', student.comment)}
-                      className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
-                        editableCell?.studentId === student.id && editableCell?.field === 'comment' 
-                          ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
-                          : 'hover:bg-slate-50/50'
-                      }`}
-                      title="Ikki marta bosing: izohni tahrirlash"
-                    >
-                      {editableCell?.studentId === student.id && editableCell?.field === 'comment' ? (
-                        <input
-                          ref={editInputRef}
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleSaveCell}
-                          onKeyDown={handleKeyDown}
-                          className="w-full text-xs bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-medium"
-                        />
-                      ) : (
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs text-slate-600 truncate max-w-[170px]" title={student.comment || "—"}>
-                            {student.comment || "—"}
+                          <span className="font-mono text-[11px] font-semibold text-blue-600 flex items-center gap-1 mt-0.5">
+                            <Clock className="w-2.5 h-2.5 text-blue-500" />
+                            {regInfo.time}
                           </span>
-                          <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition shrink-0" />
                         </div>
-                      )}
-                    </td>
+                      </td>
+                    )}
 
-                    {/* 14. AMAL */}
-                    <td className="px-2 py-2.5 text-center select-none">
-                      <div className="flex items-center justify-center gap-1">
-                        <button
-                          onClick={() => setSelectedDetailStudent(student)}
-                          className="p-1.5 hover:bg-blue-50 text-blue-600 hover:text-blue-800 rounded transition cursor-pointer"
-                          title="Batafsil ko'rish"
-                          id={`view-btn-${student.id}`}
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => {
-                            if (window.confirm(`${student.name} ma'lumotlarini o'chirishni tasdiqlaysizmi?`)) {
-                              onDeleteStudent(student.id);
-                            }
-                          }}
-                          className="p-1.5 hover:bg-rose-50 text-rose-500 hover:text-rose-700 rounded transition cursor-pointer"
-                          title="O'chirish"
-                          id={`delete-btn-${student.id}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
+                    {/* 11. QANDAY KELDI */}
+                    {columnVisibility.source && (
+                      <td 
+                        onDoubleClick={() => handleCellDoubleClick(student.id, 'source', student.source || 'Telegram')}
+                        className={`px-3 py-2 border-r border-slate-100 cursor-pointer ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'source' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-slate-50/50'
+                        }`}
+                        title="Ikki marta bosing: qanday kelganini o'zgartirish"
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'source' ? (
+                          <select
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            className="w-full text-xs bg-white border border-blue-400 rounded px-1.5 py-1 text-slate-800 font-semibold focus:outline-none cursor-pointer"
+                          >
+                            {LEAD_SOURCES.map(ls => (
+                              <option key={ls} value={ls}>{ls}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${getSourceBadgeStyle(student.source)}`}>
+                              {student.source || '—'}
+                            </span>
+                            <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                          </div>
+                        )}
+                      </td>
+                    )}
+
+                    {/* 12. QO‘NG‘IROQ (Yangi ustun) */}
+                    {columnVisibility.call && (
+                      <td className="px-3 py-2 border-r border-slate-100 bg-emerald-50/15">
+                        <div className="flex flex-col gap-1.5 min-w-[190px]">
+                          {/* Holat tanlash: Keladi, Ko'tarmadi, Ochiq chiqdi */}
+                          <div className="relative">
+                            <select
+                              value={student.callStatus || ''}
+                              onChange={(e) => {
+                                onUpdateStudent(student.id, { callStatus: e.target.value });
+                              }}
+                              className={`w-full text-xs font-bold rounded-lg border px-2 py-1 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400 transition shadow-2xs ${
+                                student.callStatus === '🟢 Keladi'
+                                  ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                                  : student.callStatus === '🔴 Ko‘tarmadi'
+                                  ? 'bg-rose-50 text-rose-900 border-rose-300'
+                                  : student.callStatus === '🟡 Ochiq chiqdi'
+                                  ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                  : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
+                              }`}
+                              title="Qo'ng'iroq holatini tanlang (baza avtomatik saqlanadi)"
+                            >
+                              <option value="">— Holatni tanlang —</option>
+                              {CALL_STATUS_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt} className="font-semibold text-slate-800 py-1">
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {/* Kommentariya bloki: ko'rish va tahrirlash */}
+                          <button
+                            type="button"
+                            onClick={() => openCallModal(student)}
+                            className={`flex items-center justify-between gap-1 text-[11px] px-2 py-1 rounded-md border transition text-left cursor-pointer group/callcmt ${
+                              student.callComment
+                                ? 'bg-white text-slate-800 border-slate-200 hover:border-emerald-400 shadow-2xs'
+                                : 'bg-slate-50 text-slate-400 border-dashed border-slate-200 hover:border-blue-300 hover:text-blue-600 hover:bg-blue-50/50'
+                            }`}
+                            title={student.callComment ? `Izoh: "${student.callComment}" (bosing va tahrirlang)` : "Qo'ng'iroq izohini yozish uchun bosing"}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <MessageSquare className={`w-3 h-3 shrink-0 ${student.callComment ? 'text-emerald-600' : 'text-slate-400 group-hover/callcmt:text-blue-600'}`} />
+                              <span className="truncate max-w-[150px] font-medium">
+                                {student.callComment ? student.callComment : '+ Izoh yozish'}
+                              </span>
+                            </div>
+                            <Edit3 className="w-2.5 h-2.5 text-slate-300 opacity-0 group-hover/callcmt:opacity-100 transition shrink-0" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
+
+                    {/* 13. STATUS */}
+                    {columnVisibility.status && (
+                      <td className="px-3 py-2 border-r border-slate-100">
+                        {renderStatusBadge(student)}
+                      </td>
+                    )}
+
+                    {/* 14. IZOH / SHARH */}
+                    {columnVisibility.comment && (
+                      <td 
+                        onDoubleClick={() => handleCellDoubleClick(student.id, 'comment', student.comment)}
+                        className={`px-3 py-2.5 border-r border-slate-100 cursor-pointer ${
+                          editableCell?.studentId === student.id && editableCell?.field === 'comment' 
+                            ? 'bg-blue-50 p-1 ring-2 ring-blue-500 ring-inset' 
+                            : 'hover:bg-slate-50/50'
+                        }`}
+                        title="Ikki marta bosing: izohni tahrirlash"
+                      >
+                        {editableCell?.studentId === student.id && editableCell?.field === 'comment' ? (
+                          <input
+                            ref={editInputRef}
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={handleSaveCell}
+                            onKeyDown={handleKeyDown}
+                            className="w-full text-xs bg-transparent border-none outline-none focus:outline-none focus:ring-0 p-0 text-slate-800 font-medium"
+                          />
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs text-slate-600 truncate max-w-[170px]" title={student.comment || "—"}>
+                              {student.comment || "—"}
+                            </span>
+                            <Edit3 className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition shrink-0" />
+                          </div>
+                        )}
+                      </td>
+                    )}
+
+                    {/* 15. AMAL */}
+                    {columnVisibility.actions && (
+                      <td className="px-2 py-2.5 text-center select-none">
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            onClick={() => setSelectedDetailStudent(student)}
+                            className="p-1.5 hover:bg-blue-50 text-blue-600 hover:text-blue-800 rounded transition cursor-pointer"
+                            title="Batafsil ko'rish"
+                            id={`view-btn-${student.id}`}
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              if (window.confirm(`${student.name} ma'lumotlarini o'chirishni tasdiqlaysizmi?`)) {
+                                onDeleteStudent(student.id);
+                              }
+                            }}
+                            className="p-1.5 hover:bg-rose-50 text-rose-500 hover:text-rose-700 rounded transition cursor-pointer"
+                            title="O'chirish"
+                            id={`delete-btn-${student.id}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
 
                   </tr>
                 );
@@ -1271,6 +1541,240 @@ export default function ExcelTable({
         onUpdateStudent={onUpdateStudent}
         onDeleteStudent={onDeleteStudent}
       />
+
+      {/* 1. USTUNLAR SOZLASH MODALI */}
+      {showColumnsModal && (
+        <div 
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in"
+          onClick={() => setShowColumnsModal(false)}
+        >
+          <div 
+            className="bg-white border border-slate-200 text-slate-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh] animate-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 font-bold shadow-2xs">
+                  <SlidersHorizontal className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Jadval ustunlarini sozlash</h3>
+                  <p className="text-xs text-slate-500">
+                    Ko'rinishi kerak bo'lgan ustunlarni belgilang ({visibleColumnCount}/{TABLE_COLUMNS.length} ta faol)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowColumnsModal(false)}
+                className="p-1.5 hover:bg-slate-200/60 text-slate-400 hover:text-slate-800 rounded-lg transition cursor-pointer"
+                id="btn-close-columns-modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Checkbox columns list */}
+            <div className="p-5 overflow-y-auto max-h-[420px] space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {TABLE_COLUMNS.map((col) => {
+                  const isChecked = !!columnVisibility[col.key];
+                  return (
+                    <label
+                      key={col.key}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition cursor-pointer select-none ${
+                        isChecked 
+                          ? 'bg-blue-50/50 border-blue-200 text-slate-900 hover:bg-blue-50' 
+                          : 'bg-slate-50/50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleColumn(col.key)}
+                        className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 cursor-pointer"
+                      />
+                      <span className={`text-xs font-semibold ${isChecked ? 'text-slate-900' : 'text-slate-500'}`}>
+                        {col.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* Informational note */}
+              <div className="p-3 bg-amber-50/80 rounded-xl border border-amber-200/80 text-amber-900 text-xs flex items-start gap-2">
+                <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Eslatma:</strong> Ustunni yashirish uning ma’lumotlarini bazadan o‘chirmaydi. Faqat jadvalda ko‘rinishini sozlaydi va qayta yuklanganda (refresh) ham saqlanib qoladi.
+                </span>
+              </div>
+            </div>
+
+            {/* Modal footer */}
+            <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAllColumns(true)}
+                  className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
+                >
+                  Barchasini ko'rsatish
+                </button>
+                <button
+                  type="button"
+                  onClick={resetDefaultColumns}
+                  className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
+                >
+                  Standart holat
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowColumnsModal(false)}
+                className="px-5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+              >
+                Tayyor
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. QO‘NG‘IROQ NATIJASI VA KOMMENTARIYASI MODALI */}
+      {callModalStudent && (
+        <div 
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in"
+          onClick={() => setCallModalStudent(null)}
+        >
+          <div 
+            className="bg-white border border-slate-200 text-slate-900 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh] animate-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="p-4 sm:p-5 border-b border-slate-200 bg-emerald-50/40 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-100 border border-emerald-300 flex items-center justify-center text-emerald-800 font-bold shadow-2xs">
+                  <PhoneCall className="w-5 h-5 text-emerald-700" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                    {callModalStudent.name}
+                  </h3>
+                  <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                    <span className="font-mono font-semibold text-slate-700">{callModalStudent.phone || 'Telefon yo‘q'}</span>
+                    <span>•</span>
+                    <span className="font-mono text-blue-600">{callModalStudent.id}</span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCallModalStudent(null)}
+                className="p-1.5 hover:bg-slate-200/60 text-slate-400 hover:text-slate-800 rounded-lg transition cursor-pointer"
+                id="btn-close-call-modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 space-y-4 overflow-y-auto">
+              {/* Status tanlash */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                  Qo‘ng‘iroq holati
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {CALL_STATUS_OPTIONS.map((opt) => {
+                    const isSelected = callModalStatus === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setCallModalStatus(opt)}
+                        className={`p-2.5 rounded-xl border text-xs font-bold transition flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                          isSelected
+                            ? opt === '🟢 Keladi'
+                              ? 'bg-emerald-50 border-emerald-400 text-emerald-900 ring-2 ring-emerald-500/20 shadow-xs'
+                              : opt === '🔴 Ko‘tarmadi'
+                              ? 'bg-rose-50 border-rose-400 text-rose-900 ring-2 ring-rose-500/20 shadow-xs'
+                              : 'bg-amber-50 border-amber-400 text-amber-900 ring-2 ring-amber-500/20 shadow-xs'
+                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100 hover:border-slate-300'
+                        }`}
+                      >
+                        <span className="text-sm">{opt.split(' ')[0]}</span>
+                        <span className="text-[11px] leading-tight text-center">{opt.split(' ').slice(1).join(' ')}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Kommentariya yozish */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                  Qo‘ng‘iroq kommentariyasi
+                </label>
+                <textarea
+                  rows={3}
+                  value={callModalComment}
+                  onChange={(e) => setCallModalComment(e.target.value)}
+                  placeholder="Masalan: Bugun soat 18:00 da keladi"
+                  className="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl p-3 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                />
+              </div>
+
+              {/* Tezkor namunalar (Preset pills) */}
+              <div>
+                <span className="text-[11px] font-semibold text-slate-500 mb-1.5 block">
+                  Tezkor sharh shablonlari:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    "Bugun soat 18:00 da keladi",
+                    "Ertaga soat 14:00 da keladi",
+                    "Ko‘tarmadi, qayta qo‘ng‘iroq qilinadi",
+                    "Ochiq chiqdi, ulanmadi",
+                    "Ota-onasi bilan maslahatlashadi",
+                    "Sinov darsiga yozildi"
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setCallModalComment(preset)}
+                      className="px-2.5 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300 border border-slate-200 rounded-lg text-[11px] text-slate-600 transition cursor-pointer font-medium"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCallModalStudent(null)}
+                className="px-4 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveCallModal}
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                id="btn-save-call-modal"
+              >
+                <Check className="w-4 h-4" /> Saqlash
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

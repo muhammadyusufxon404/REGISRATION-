@@ -56,6 +56,17 @@ export interface AuthSession {
   branchName?: string;
 }
 
+export type CallStatus = 
+  | '🟢 Keladi'
+  | '🔴 Ko‘tarmadi'
+  | '🟡 Ochiq chiqdi';
+
+export const CALL_STATUS_OPTIONS: CallStatus[] = [
+  '🟢 Keladi',
+  '🔴 Ko‘tarmadi',
+  '🟡 Ochiq chiqdi'
+];
+
 export interface Student {
   id: string;          // ID: STD-1001
   name: string;        // Ism-familya
@@ -68,6 +79,8 @@ export interface Student {
   regDate: string;     // Kelish kuni (YYYY-MM-DD)
   registeredAt?: string; // Registratsiya qilingan aniq sana va vaqt (ISO yoki 08.09.2026 | 19:11, o'zgarmas)
   source?: string;     // Kursga qanday kelgani (Telegram, Instagram, Do'sti tavsiya qilgan, etc.)
+  callStatus?: CallStatus | string; // Qo'ng'iroq holati: 🟢 Keladi, 🔴 Ko‘tarmadi, 🟡 Ochiq chiqdi
+  callComment?: string; // Qo'ng'iroq kommentariyasi (masalan: "Bugun soat 18:00 da keladi")
   status: StudentStatus; // Status (tanlash orqali)
   comment?: string;    // Sharh / Izoh
   branchId?: string;   // Filial ID (agar yo'q bo'lsa avtomatik guliston1)
@@ -88,3 +101,41 @@ export interface Reminder {
   createdAt: string;
   branchId?: string;   // Filial ID
 }
+
+export interface TelegramUser {
+  id: string;
+  name: string;
+  telegramId: string;
+  role: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface TelegramBotConfig {
+  botToken: string;
+  rahbarChatId?: string; // backwards compatibility
+  isActive: boolean;
+  botUsername?: string;
+  botFirstName?: string;
+  lastTestedAt?: string;
+  lastDailyReportSentAt?: string;
+  lastMorningRemindersSentAt?: string;
+  notifyOnNewStudent?: boolean; // Real-time alert to leaders when student registered
+  notifyDailyReportAt2359?: boolean; // Automatic 23:59 summary report
+  notifyMorningDigestAt0900?: boolean; // Morning 09:00 task & reminder digest
+  pollingStatus?: 'running' | 'idle' | 'error';
+  lastHeartbeatAt?: string;
+  updatedAt?: string;
+}
+
+export const DEFAULT_TELEGRAM_CONFIG: TelegramBotConfig = {
+  botToken: '',
+  rahbarChatId: '',
+  isActive: false,
+  botUsername: '',
+  botFirstName: '',
+  notifyOnNewStudent: true,
+  notifyDailyReportAt2359: true,
+  notifyMorningDigestAt0900: true
+};
+

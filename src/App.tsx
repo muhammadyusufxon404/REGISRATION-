@@ -12,13 +12,15 @@ import AuthLoginModal from './components/AuthLoginModal';
 import DailyReportModal from './components/DailyReportModal';
 import { 
   FileSpreadsheet, UserPlus, X, Calendar, User, Phone, Check, UserCheck, Clock, Trash2, Cloud, CloudOff, Loader2, BookOpen, GraduationCap, Tag, AlertTriangle, Download, RefreshCw, ShieldCheck, Lock, LogOut, Bell,
-  Building2, ChevronDown, Sparkles, Share2
+  Building2, ChevronDown, Sparkles, Share2, Bot
 } from 'lucide-react';
 import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { exportDailyStatsToExcel, exportWeeklyStatsToExcel, exportAllStudentsToExcel } from './utils/excelExporter';
 import { compareStudentsNewestFirst } from './utils/dateUtils';
 import { AdminLoginModal, AdminPanelModal } from './components/AdminPanel';
+import { TelegramBotModal } from './components/TelegramBotModal';
+import { safeFetchJson } from './lib/api';
 
 export default function App() {
   // Core Database synced with real-time Firestore
@@ -48,6 +50,32 @@ export default function App() {
   });
   const [showAdminLoginModal, setShowAdminLoginModal] = useState<boolean>(false);
   const [showAdminPanelModal, setShowAdminPanelModal] = useState<boolean>(false);
+  const [showTelegramBotModal, setShowTelegramBotModal] = useState<boolean>(false);
+  const [telegramBotStatus, setTelegramBotStatus] = useState<{
+    isActive: boolean;
+    hasToken: boolean;
+    hasRahbarId: boolean;
+    botUsername?: string;
+  } | null>(null);
+
+  // Sync Telegram Bot Status periodically
+  useEffect(() => {
+    const fetchStatus = async () => {
+      const res = await safeFetchJson<any>('/api/telegram/status');
+      if (res.ok && res.data) {
+        setTelegramBotStatus({
+          isActive: !!res.data.isActive,
+          hasToken: !!res.data.botTokenConfigured,
+          hasRahbarId: !!(res.data.usersCount > 0),
+          botUsername: res.data.botUsername
+        });
+      }
+    };
+
+    fetchStatus();
+    const timer = setInterval(fetchStatus, 15000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Dynamic Super Admin Credentials (synced with Firestore system_settings/superadmin)
   const [adminConfig, setAdminConfig] = useState<SuperAdminConfig>(() => {
@@ -576,6 +604,8 @@ export default function App() {
         regDate: studentData.regDate || new Date().toISOString().split('T')[0],
         registeredAt: studentData.registeredAt || new Date().toISOString(),
         source: studentData.source || 'Telegram',
+        callStatus: studentData.callStatus || '',
+        callComment: studentData.callComment || '',
         status: studentData.status || '🟡 Yangi murojaat',
         comment: studentData.comment || '',
         branchId: branchInfo.id,
@@ -603,6 +633,8 @@ export default function App() {
       if (updatedFields.group !== undefined) cleanedFields.group = updatedFields.group;
       if (updatedFields.regDate !== undefined) cleanedFields.regDate = updatedFields.regDate;
       if (updatedFields.source !== undefined) cleanedFields.source = updatedFields.source;
+      if (updatedFields.callStatus !== undefined) cleanedFields.callStatus = updatedFields.callStatus;
+      if (updatedFields.callComment !== undefined) cleanedFields.callComment = updatedFields.callComment;
       if (updatedFields.status !== undefined) cleanedFields.status = updatedFields.status;
       if (updatedFields.comment !== undefined) cleanedFields.comment = updatedFields.comment;
       if (updatedFields.branchId !== undefined) {
@@ -756,8 +788,8 @@ export default function App() {
 
   const handleModalStudentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStudent.name.trim() || !newStudent.phone.trim()) {
-      alert("Iltimos, ism-familya va telefon 1 raqamini to'liq kiriting!");
+    if (!newStudent.name.trim() || !newStudent.phone.trim() || !newStudent.phone2.trim()) {
+      alert("Iltimos, ism-familiya, telefon 1 va telefon 2 (ikkinchi telefon) raqamlarini to'liq kiriting!");
       return;
     }
 
@@ -951,6 +983,25 @@ export default function App() {
             {isAdminLoggedIn ? (
               <div className="flex items-center gap-2">
                 <button
+                  onClick={() => setShowTelegramBotModal(true)}
+                  className={`px-3 py-1.5 text-xs font-bold rounded-xl flex items-center gap-1.5 transition shadow-2xs cursor-pointer border ${
+                    telegramBotStatus?.isActive
+                      ? 'bg-sky-50 text-sky-800 border-sky-300 hover:bg-sky-100'
+                      : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                  }`}
+                  id="btn-header-telegram-bot"
+                  title="Telegram Bot Sozlamalari (Faqat Super Admin)"
+                >
+                  <Bot className={`w-4 h-4 ${telegramBotStatus?.isActive ? 'text-sky-600' : 'text-slate-500'}`} />
+                  <span className="hidden sm:inline">Telegram Bot</span>
+                  {telegramBotStatus?.isActive ? (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="Bot faol" />
+                  ) : (
+                    <span className="w-2 h-2 rounded-full bg-slate-400" title="Bot faol emas" />
+                  )}
+                </button>
+
+                <button
                   onClick={() => setShowAdminPanelModal(true)}
                   className="px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
                   id="btn-sidebar-admin-panel"
@@ -1140,7 +1191,9 @@ export default function App() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">Telefon 1 *</label>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Telefon 1 <span className="text-rose-500 font-bold">*</span>
+                  </label>
                   <div className="relative">
                     <Phone className="absolute left-3 top-2.5 h-4.5 w-4.5 text-slate-400" />
                     <input
@@ -1156,11 +1209,14 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">Telefon 2</label>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Telefon 2 <span className="text-rose-500 font-bold">* (Majburiy)</span>
+                  </label>
                   <div className="relative">
                     <Phone className="absolute left-3 top-2.5 h-4.5 w-4.5 text-slate-400" />
                     <input
                       type="text"
+                      required
                       placeholder="+998 (90) 111-22-33"
                       value={newStudent.phone2}
                       onChange={(e) => setNewStudent(prev => ({ ...prev, phone2: e.target.value }))}
@@ -1476,6 +1532,28 @@ export default function App() {
         onDeleteBranch={handleDeleteBranch}
         onMigrateLegacyData={handleMigrateLegacyData}
         onUpdateAdminConfig={handleUpdateAdminConfig}
+        onOpenTelegramModal={() => setShowTelegramBotModal(true)}
+      />
+
+      {/* Telegram Bot Sozlamalari Modali (Faqat Super Admin) */}
+      <TelegramBotModal
+        isOpen={showTelegramBotModal}
+        onClose={() => setShowTelegramBotModal(false)}
+        isAdmin={isAdminLoggedIn}
+        adminPassword={adminConfig.password}
+        students={students}
+        branches={branches}
+        onConfigUpdated={async () => {
+          const res = await safeFetchJson<any>('/api/telegram/status');
+          if (res.ok && res.data) {
+            setTelegramBotStatus({
+              isActive: !!res.data.isActive,
+              hasToken: !!res.data.botTokenConfigured,
+              hasRahbarId: !!(res.data.usersCount > 0),
+              botUsername: res.data.botUsername
+            });
+          }
+        }}
       />
 
       {/* Standalone Branch Management Modal */}

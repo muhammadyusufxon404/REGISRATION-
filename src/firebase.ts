@@ -1,12 +1,14 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { initializeFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { initializeFirestore, doc, getDocFromServer, setLogLevel } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+
+// Silence transient internal SDK connection retries
+setLogLevel('silent');
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// CRITICAL: Initialize Firestore with experimentalAutoDetectLongPolling
-// to prevent proxy/firewall/iframe WebChannel connection drops ("Could not reach Cloud Firestore backend")
+// Initialize Firestore with auto-detect long polling for iframe and sandbox resilience
 export const db = initializeFirestore(
   app,
   {
@@ -16,13 +18,13 @@ export const db = initializeFirestore(
 );
 export const auth = getAuth(app);
 
-// Test connection on boot gracefully
+// Test connection on boot gracefully as specified in the Firebase skill
 (async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
+  } catch (error: any) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn("Firestore offline mode active or checking connection...");
+      console.warn("Firestore client operating in resilient cache/offline mode.");
     }
   }
 })();
