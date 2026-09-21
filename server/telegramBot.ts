@@ -9,6 +9,8 @@ import {
 } from '../src/types';
 import { 
   calculateCRMStats, 
+  calculateCRMSources,
+  formatSourcesTelegramMessage,
   formatFullStatsTelegramMessage, 
   formatAllBranchesSummaryTelegramMessage,
   formatSingleBranchTelegramMessage, 
@@ -51,7 +53,12 @@ let lastPollHeartbeat = Date.now();
 let watchdogInterval: NodeJS.Timeout | null = null;
 let scheduledJobsInterval: NodeJS.Timeout | null = null;
 let restartDebounceTimer: NodeJS.Timeout | null = null;
-let userStates = new Map<string, { waitingForCustomDate?: boolean; selectedPeriod?: PeriodType }>();
+let userStates = new Map<string, { 
+  waitingForCustomDate?: boolean; 
+  selectedPeriod?: PeriodType;
+  waitingForSourceCustomDate?: boolean;
+  sourceBranchId?: string;
+}>();
 
 // Tracking last active menu message ID per user/chat to guarantee only 1 active menu message remains
 export const userLastBotMessageId = new Map<string, number>();
@@ -302,6 +309,42 @@ export async function sendTelegramMessage(
   return { ok: false, error: res?.description || "Xabar yuborishda xatolik yuz berdi" };
 }
 
+export async function editTelegramMessageText(
+  token: string,
+  chatId: string | number,
+  messageId: number,
+  text: string,
+  replyMarkup?: any
+): Promise<{ ok: boolean; messageId?: number; error?: string }> {
+  if (!token || !chatId || !messageId) {
+    return { ok: false, error: "Token, Chat ID yoki Message ID yetishmayapti" };
+  }
+  const payload: any = {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+  };
+  if (replyMarkup) {
+    payload.reply_markup = replyMarkup;
+  }
+
+  const res = await callTelegramApi('editMessageText', token, payload);
+  if (res && res.ok && res.result) {
+    return { ok: true, messageId: res.result.message_id };
+  }
+
+  // If message text was not modified, it's considered successful
+  if (res && res.description && res.description.toLowerCase().includes('message is not modified')) {
+    return { ok: true, messageId };
+  }
+
+  // Fallback: if message edit failed (e.g. was deleted), cleanly send/replace active message
+  console.warn('[TELEGRAM_BOT] editMessageText failed, falling back to sendOrReplace:', res?.description);
+  return sendOrReplaceBotMenuMessage(token, chatId, String(chatId), text, replyMarkup, messageId);
+}
+
 // -------------------------------------------------------------
 // MESSAGE LIFECYCLE MANAGEMENT: DELETE OLD ACTIVE MENU & SEND NEW
 // Ensures only the latest active menu message remains in the chat
@@ -400,6 +443,17 @@ export function getMainMenuReplyKeyboard() {
   return BOT_MAIN_MENU_KEYBOARD;
 }
 
+export function getPeriodHumanTitle(period: string): string {
+  switch (period) {
+    case 'today': return 'Bugungi';
+    case 'yesterday': return 'Kechagi';
+    case '7days': return 'Oxirgi 7 kunlik';
+    case '30days': return 'Oxirgi 30 kunlik';
+    case 'all': return 'Barcha davr';
+    default: return 'Tanlangan davr';
+  }
+}
+
 export function getPeriodInlineKeyboard() {
   return {
     inline_keyboard: [
@@ -412,20 +466,19 @@ export function getPeriodInlineKeyboard() {
         { text: '🗓 Oxirgi 30 kun', callback_data: 'period:30days' }
       ],
       [
-        { text: '📅 Sana tanlash', callback_data: 'period:custom_date' }
+        { text: '🌐 Barcha davr', callback_data: 'period:all' },
+        { text: '📆 Boshqa sana', callback_data: 'period:custom_date' }
       ]
     ]
   };
 }
 
-export function getBranchSelectionKeyboardForPeriod(branches: Branch[], period: PeriodType) {
-  const keyboard: any[][] = [
-    [{ text: '🌐 Barcha filiallar', callback_data: `pbranch:${period}:all` }]
-  ];
+export function getBranchSelectionKeyboardForPeriod(branches: Branch[], period: string) {
+  const keyboard: any[][] = [];
 
   const uniqueBranches = new Map<string, string>();
   if (branches && branches.length > 0) {
-    branches.forEach(b => {
+    branches.filter(b => b.isActive !== false).forEach(b => {
       uniqueBranches.set(b.id, b.name);
     });
   }
@@ -433,21 +486,53 @@ export function getBranchSelectionKeyboardForPeriod(branches: Branch[], period: 
     uniqueBranches.set(DEFAULT_BRANCH_ID, 'Guliston 1-filial');
   }
 
-  uniqueBranches.forEach((name, id) => {
-    keyboard.push([{ text: `🏢 ${name}`, callback_data: `pbranch:${period}:${id}` }]);
-  });
+  const branchEntries = Array.from(uniqueBranches.entries());
+  for (let i = 0; i < branchEntries.length; i += 2) {
+    const row: any[] = [];
+    row.push({ text: `🏢 ${branchEntries[i][1]}`, callback_data: `branch:${branchEntries[i][0]}:${period}` });
+    if (i + 1 < branchEntries.length) {
+      row.push({ text: `🏢 ${branchEntries[i + 1][1]}`, callback_data: `branch:${branchEntries[i + 1][0]}:${period}` });
+    }
+    keyboard.push(row);
+  }
+
+  // 🌐 Barcha filiallar
+  keyboard.push([
+    { text: '🌐 Barcha filiallar', callback_data: `branch:all:${period}` }
+  ]);
+
+  // ⬅️ Orqaga (Period selection menu)
+  keyboard.push([
+    { text: '⬅️ Orqaga', callback_data: 'nav:periods' }
+  ]);
 
   return { inline_keyboard: keyboard };
 }
 
+export function getBranchStatsResultKeyboard(period: string, currentBranchId: string) {
+  return {
+    inline_keyboard: [
+      [
+        { text: '⬅️ Orqaga', callback_data: `period:${period}` },
+        { text: '🔄 Yangilash', callback_data: `branch:${currentBranchId}:${period}` }
+      ],
+      [
+        { text: '📅 Davrni o‘zgartirish', callback_data: 'nav:periods' }
+      ]
+    ]
+  };
+}
+
 export function getBranchesInlineKeyboard(branches: Branch[]) {
-  const keyboard: any[][] = [
-    [{ text: '🌐 Barcha filiallar', callback_data: 'branch:all' }]
-  ];
+  return getBranchSelectionKeyboardForPeriod(branches, 'today');
+}
+
+export function getSourceBranchSelectionKeyboard(branches: Branch[], period: string = 'all') {
+  const keyboard: any[][] = [];
 
   const uniqueBranches = new Map<string, string>();
   if (branches && branches.length > 0) {
-    branches.forEach(b => {
+    branches.filter(b => b.isActive !== false).forEach(b => {
       uniqueBranches.set(b.id, b.name);
     });
   }
@@ -455,11 +540,48 @@ export function getBranchesInlineKeyboard(branches: Branch[]) {
     uniqueBranches.set(DEFAULT_BRANCH_ID, 'Guliston 1-filial');
   }
 
-  uniqueBranches.forEach((name, id) => {
-    keyboard.push([{ text: `🏢 ${name}`, callback_data: `branch:${id}` }]);
-  });
+  const branchEntries = Array.from(uniqueBranches.entries());
+  for (let i = 0; i < branchEntries.length; i += 2) {
+    const row: any[] = [];
+    row.push({ text: `🏢 ${branchEntries[i][1]}`, callback_data: `src_br:${branchEntries[i][0]}:${period}` });
+    if (i + 1 < branchEntries.length) {
+      row.push({ text: `🏢 ${branchEntries[i + 1][1]}`, callback_data: `src_br:${branchEntries[i + 1][0]}:${period}` });
+    }
+    keyboard.push(row);
+  }
+
+  // 🌐 Barcha filiallar
+  keyboard.push([
+    { text: '🌐 Barcha filiallar', callback_data: `src_br:all:${period}` }
+  ]);
+
+  // ⬅️ Asosiy menyu
+  keyboard.push([
+    { text: '⬅️ Asosiy menyu', callback_data: 'nav:main' }
+  ]);
 
   return { inline_keyboard: keyboard };
+}
+
+export function getSourceReportKeyboard(branchId: string, currentPeriod: string) {
+  return {
+    inline_keyboard: [
+      [
+        { text: '📅 Bugun', callback_data: `src_br:${branchId}:today` },
+        { text: '📅 Kecha', callback_data: `src_br:${branchId}:yesterday` },
+        { text: '🗓 7 kun', callback_data: `src_br:${branchId}:7days` }
+      ],
+      [
+        { text: '🗓 30 kun', callback_data: `src_br:${branchId}:30days` },
+        { text: '🌐 Barcha davr', callback_data: `src_br:${branchId}:all` },
+        { text: '📆 Sana tanlash', callback_data: `src_date:${branchId}` }
+      ],
+      [
+        { text: '⬅️ Orqaga', callback_data: `src_back:${currentPeriod}` },
+        { text: '🔄 Yangilash', callback_data: `src_br:${branchId}:${currentPeriod}` }
+      ]
+    ]
+  };
 }
 
 // -------------------------------------------------------------
@@ -547,72 +669,140 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     const oldMsgId = callbackQuery.message?.message_id;
 
-    // Period selection -> show branch choice (Req #6)
+    // Return to Period Selection screen (⬅️ Orqaga or 📅 Davrni o‘zgartirish)
+    if (data === 'nav:periods') {
+      const text = `📊 <b>MAGISTR REGISTRATSIYA STATISTIKASI</b>\n\n📅 <b>Davrni tanlang:</b>\nStatistikani ko‘rish uchun kerakli davrni tanlang:`;
+      const keyboard = getPeriodInlineKeyboard();
+      if (oldMsgId) {
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
+      } else {
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, keyboard);
+      }
+      return;
+    }
+
+    // Period selection -> show branch choice (Req #4: Bugungi statistika -> Filiallar -> Orqaga)
     if (data.startsWith('period:')) {
       const period = data.replace('period:', '') as PeriodType | 'custom_date';
       if (period === 'custom_date') {
         userStates.set(senderId, { waitingForCustomDate: true });
-        await sendOrReplaceBotMenuMessage(
-          token,
-          chatId,
-          senderId,
-          `📅 <b>Iltimos, kerakli sanani kiriting:</b>\n\nMasalan: <code>18.09.2026</code> yoki <code>2026-09-18</code>`,
-          {
-            inline_keyboard: [
-              [{ text: '❌ Bekor qilish', callback_data: 'period:today' }]
-            ]
-          },
-          oldMsgId
-        );
+        const text = `📅 <b>Iltimos, kerakli sanani kiriting:</b>\n\nMasalan: <code>18.09.2026</code> yoki <code>2026-09-18</code>`;
+        const keyboard = {
+          inline_keyboard: [
+            [{ text: '⬅️ Orqaga', callback_data: 'nav:periods' }]
+          ]
+        };
+        if (oldMsgId) {
+          await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
+        } else {
+          await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, keyboard, oldMsgId);
+        }
         return;
       }
 
-      // Prompt to choose branch for this period (Requirement #6: "Keyin: Filialni tanlang")
+      const periodTitle = getPeriodHumanTitle(period);
+      const text = `📊 <b>${periodTitle.toUpperCase()} STATISTIKA</b>\n\n🏢 <b>Filialni tanlang:</b>\nHisobotni ko‘rish uchun filialni yoki barcha filiallarni tanlang:`;
       const branchKeyboard = getBranchSelectionKeyboardForPeriod(cachedBranches, period);
-      await sendOrReplaceBotMenuMessage(
-        token,
-        chatId,
-        senderId,
-        `🏢 <b>Filialni tanlang:</b>\n\nTanlangan davr uchun barcha filiallar hisobotini ko‘rish yoki alohida filialni tanlang:`,
-        branchKeyboard,
-        oldMsgId
-      );
+      if (oldMsgId) {
+        await editTelegramMessageText(token, chatId, oldMsgId, text, branchKeyboard);
+      } else {
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, branchKeyboard, oldMsgId);
+      }
       return;
     }
 
-    // Branch selection within a period (pbranch:<period>:<branchId>)
-    if (data.startsWith('pbranch:')) {
-      const parts = data.split(':');
-      const period = (parts[1] || 'today') as PeriodType;
-      const branchId = parts[2] || 'all';
+    // Branch selection within a period (branch:<branchId>:<period> or pbranch:<period>:<branchId>)
+    if (data.startsWith('branch:') || data.startsWith('pbranch:')) {
+      let branchId = 'all';
+      let period: PeriodType = 'today';
 
+      if (data.startsWith('pbranch:')) {
+        const parts = data.replace('pbranch:', '').split(':');
+        period = (parts[0] || 'today') as PeriodType;
+        branchId = parts[1] || 'all';
+      } else {
+        const parts = data.replace('branch:', '').split(':');
+        branchId = parts[0] || 'all';
+        period = (parts[1] || 'today') as PeriodType;
+      }
+
+      let text: string;
       if (branchId === 'all') {
         const stats = calculateCRMStats(cachedStudents, cachedBranches, period);
-        const text = formatAllBranchesSummaryTelegramMessage(stats);
-        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, getPeriodInlineKeyboard(), oldMsgId);
+        text = formatAllBranchesSummaryTelegramMessage(stats);
       } else {
         const branchObj = cachedBranches.find(b => b.id === branchId);
         const branchName = branchObj ? branchObj.name : (branchId === DEFAULT_BRANCH_ID ? 'Guliston 1-filial' : branchId);
         const stats = calculateCRMStats(cachedStudents, cachedBranches, period, undefined, branchId);
-        const text = formatSingleBranchTelegramMessage(branchName, stats);
-        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, getBranchSelectionKeyboardForPeriod(cachedBranches, period), oldMsgId);
+        text = formatSingleBranchTelegramMessage(branchName, stats);
+      }
+
+      const keyboard = getBranchStatsResultKeyboard(period, branchId);
+      if (oldMsgId) {
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
+      } else {
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, keyboard, oldMsgId);
       }
       return;
     }
 
-    // Direct branch query
-    if (data.startsWith('branch:')) {
-      const branchId = data.replace('branch:', '');
-      if (branchId === 'all') {
-        const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
-        const text = formatAllBranchesSummaryTelegramMessage(stats);
-        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, getPeriodInlineKeyboard(), oldMsgId);
+    // Return to Main Menu
+    if (data === 'nav:main') {
+      const text = `📊 <b>MAGISTR REGISTRATSIYA CRM</b>\n\nQuyidagi menyu orqali barcha filiallar statistikasi, manbalar va kunlik hisobotlarni real-time ko‘rishingiz mumkin:`;
+      const keyboard = getPeriodInlineKeyboard();
+      if (oldMsgId) {
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
       } else {
-        const branchObj = cachedBranches.find(b => b.id === branchId);
-        const branchName = branchObj ? branchObj.name : (branchId === DEFAULT_BRANCH_ID ? 'Guliston 1-filial' : branchId);
-        const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today', undefined, branchId);
-        const text = formatSingleBranchTelegramMessage(branchName, stats);
-        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, getBranchesInlineKeyboard(cachedBranches), oldMsgId);
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, keyboard, oldMsgId);
+      }
+      return;
+    }
+
+    // Sources branch selection (src_br:<branchId>:<period>)
+    if (data.startsWith('src_br:')) {
+      const parts = data.replace('src_br:', '').split(':');
+      const branchId = parts[0] || 'all';
+      const period = (parts[1] || 'all') as PeriodType;
+
+      const sourcesResult = calculateCRMSources(cachedStudents, cachedBranches, period, undefined, branchId);
+      const text = formatSourcesTelegramMessage(sourcesResult);
+      const keyboard = getSourceReportKeyboard(branchId, period);
+
+      if (oldMsgId) {
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
+      } else {
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, keyboard, oldMsgId);
+      }
+      return;
+    }
+
+    // Sources custom date prompt (src_date:<branchId>)
+    if (data.startsWith('src_date:')) {
+      const branchId = data.replace('src_date:', '') || 'all';
+      userStates.set(senderId, { waitingForSourceCustomDate: true, sourceBranchId: branchId });
+      const text = `📅 <b>Iltimos, kerakli sanani kiriting:</b>\n\nMasalan: <code>18.09.2026</code> yoki <code>2026-09-18</code>`;
+      const keyboard = {
+        inline_keyboard: [
+          [{ text: '⬅️ Orqaga', callback_data: `src_br:${branchId}:all` }]
+        ]
+      };
+      if (oldMsgId) {
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
+      } else {
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, keyboard, oldMsgId);
+      }
+      return;
+    }
+
+    // Sources back button (src_back:<period>)
+    if (data.startsWith('src_back')) {
+      const period = data.replace('src_back:', '') || 'all';
+      const text = `📌 <b>MANBA STATISTIKASI</b>\n\nQaysi filial bo‘yicha manbalarni ko‘rmoqchisiz?\nKerakli filialni yoki barcha filiallarni tanlang:`;
+      const keyboard = getSourceBranchSelectionKeyboard(cachedBranches, period);
+      if (oldMsgId) {
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
+      } else {
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, keyboard, oldMsgId);
       }
       return;
     }
@@ -646,7 +836,12 @@ export async function handleTelegramUpdate(update: any, token: string) {
       if (parsedYMD) {
         const stats = calculateCRMStats(cachedStudents, cachedBranches, 'custom', parsedYMD);
         const report = formatAllBranchesSummaryTelegramMessage(stats);
-        await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getPeriodInlineKeyboard());
+        const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
+        if (lastMsgId) {
+          const editRes = await editTelegramMessageText(token, chatId, lastMsgId, report, getBranchStatsResultKeyboard('custom', 'all'));
+          if (editRes.ok) return;
+        }
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getBranchStatsResultKeyboard('custom', 'all'));
         return;
       } else {
         await sendOrReplaceBotMenuMessage(
@@ -657,6 +852,54 @@ export async function handleTelegramUpdate(update: any, token: string) {
           {
             inline_keyboard: [
               [{ text: '❌ Bekor qilish', callback_data: 'period:today' }]
+            ]
+          }
+        );
+        return;
+      }
+    }
+
+    // Check if user is in "waiting for source custom date" state
+    if (state?.waitingForSourceCustomDate) {
+      const branchId = state.sourceBranchId || 'all';
+      userStates.delete(senderId);
+
+      let parsedYMD = '';
+      if (text.includes('.')) {
+        const parts = text.split('.');
+        if (parts.length === 3) {
+          const d = parts[0].padStart(2, '0');
+          const m = parts[1].padStart(2, '0');
+          const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+          parsedYMD = `${y}-${m}-${d}`;
+        }
+      } else if (text.includes('-')) {
+        const parts = text.split('-');
+        if (parts.length === 3) {
+          parsedYMD = text;
+        }
+      }
+
+      if (parsedYMD) {
+        const sourcesResult = calculateCRMSources(cachedStudents, cachedBranches, 'custom', parsedYMD, branchId);
+        const report = formatSourcesTelegramMessage(sourcesResult);
+        const keyboard = getSourceReportKeyboard(branchId, 'custom');
+        const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
+        if (lastMsgId) {
+          const editRes = await editTelegramMessageText(token, chatId, lastMsgId, report, keyboard);
+          if (editRes.ok) return;
+        }
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, keyboard);
+        return;
+      } else {
+        await sendOrReplaceBotMenuMessage(
+          token,
+          chatId,
+          senderId,
+          `⚠️ Sana formati noto‘g‘ri kiritildi. Iltimos, <code>18.09.2026</code> formatida yozing.`,
+          {
+            inline_keyboard: [
+              [{ text: '❌ Bekor qilish', callback_data: `src_br:${branchId}:all` }]
             ]
           }
         );
@@ -677,43 +920,70 @@ export async function handleTelegramUpdate(update: any, token: string) {
     }
 
     // Button: 📊 Statistika
-    if (text === '📊 Statistika') {
-      await sendOrReplaceBotMenuMessage(
-        token,
-        chatId,
-        senderId,
-        `📅 <b>Davrni tanlang:</b>\n\nQuyidagi tugmalardan birini tanlang:`,
-        getPeriodInlineKeyboard()
-      );
+    if (text === '📊 Statistika' || text === '/stat' || text === 'statistika') {
+      const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
+      const textMsg = `📅 <b>Davrni tanlang:</b>\n\nQuyidagi tugmalardan birini tanlang:`;
+      const keyboard = getPeriodInlineKeyboard();
+      if (lastMsgId) {
+        const editRes = await editTelegramMessageText(token, chatId, lastMsgId, textMsg, keyboard);
+        if (editRes.ok) return;
+      }
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, textMsg, keyboard, lastMsgId);
+      return;
+    }
+
+    // Button: 📌 Manba
+    if (text === '📌 Manba' || text === '/manba' || text === 'manba' || text.toLowerCase() === 'manba') {
+      const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
+      const textMsg = `📌 <b>MANBA STATISTIKASI</b>\n\nQaysi filial bo‘yicha manbalarni ko‘rmoqchisiz?\nKerakli filialni yoki barcha filiallarni tanlang:`;
+      const keyboard = getSourceBranchSelectionKeyboard(cachedBranches, 'all');
+      if (lastMsgId) {
+        const editRes = await editTelegramMessageText(token, chatId, lastMsgId, textMsg, keyboard);
+        if (editRes.ok) return;
+      }
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, textMsg, keyboard, lastMsgId);
       return;
     }
 
     // Button: 📅 Kunlik hisobot
-    if (text === '📅 Kunlik hisobot') {
+    if (text === '📅 Kunlik hisobot' || text === '📅 Bugungi hisobot' || text === '/today') {
+      const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
       const todayYMD = getTashkentDateString();
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
       const report = formatTodayQuickReportMessage(stats, todayYMD);
-      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getMainMenuReplyKeyboard());
+      const keyboard = getBranchStatsResultKeyboard('today', 'all');
+      if (lastMsgId) {
+        const editRes = await editTelegramMessageText(token, chatId, lastMsgId, report, keyboard);
+        if (editRes.ok) return;
+      }
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, keyboard, lastMsgId);
       return;
     }
 
     // Button: 🏢 Filiallar
-    if (text === '🏢 Filiallar') {
-      await sendOrReplaceBotMenuMessage(
-        token,
-        chatId,
-        senderId,
-        `🏢 <b>Filialni tanlang:</b>\n\nQaysi filial bo‘yicha statistika kerak bo‘lsa, tegishli tugmani bosing:`,
-        getBranchesInlineKeyboard(cachedBranches)
-      );
+    if (text === '🏢 Filiallar' || text === '/branches') {
+      const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
+      const textMsg = `🏢 <b>Filialni tanlang:</b>\n\nQaysi filial bo‘yicha statistika kerak bo‘lsa, tegishli tugmani bosing:`;
+      const keyboard = getBranchSelectionKeyboardForPeriod(cachedBranches, 'today');
+      if (lastMsgId) {
+        const editRes = await editTelegramMessageText(token, chatId, lastMsgId, textMsg, keyboard);
+        if (editRes.ok) return;
+      }
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, textMsg, keyboard, lastMsgId);
       return;
     }
 
     // Button: 📈 Umumiy ko‘rsatkich
-    if (text === '📈 Umumiy ko‘rsatkich') {
+    if (text === '📈 Umumiy ko‘rsatkich' || text === '/overall') {
+      const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'all');
-      const report = formatFullStatsTelegramMessage(stats);
-      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getMainMenuReplyKeyboard());
+      const report = formatAllBranchesSummaryTelegramMessage(stats);
+      const keyboard = getBranchStatsResultKeyboard('all', 'all');
+      if (lastMsgId) {
+        const editRes = await editTelegramMessageText(token, chatId, lastMsgId, report, keyboard);
+        if (editRes.ok) return;
+      }
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, keyboard, lastMsgId);
       return;
     }
 
@@ -726,11 +996,17 @@ export async function handleTelegramUpdate(update: any, token: string) {
     }
 
     // Button: 🔄 Yangilash
-    if (text === '🔄 Yangilash') {
+    if (text === '🔄 Yangilash' || text === '/refresh') {
+      const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
       const todayYMD = getTashkentDateString();
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
       const report = `✅ <b>Ma'lumotlar yangilandi!</b>\n\n` + formatTodayQuickReportMessage(stats, todayYMD);
-      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getMainMenuReplyKeyboard());
+      const keyboard = getBranchStatsResultKeyboard('today', 'all');
+      if (lastMsgId) {
+        const editRes = await editTelegramMessageText(token, chatId, lastMsgId, report, keyboard);
+        if (editRes.ok) return;
+      }
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, keyboard, lastMsgId);
       return;
     }
 

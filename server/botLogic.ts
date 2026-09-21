@@ -170,94 +170,94 @@ export interface OverallStatsResult {
 }
 
 // Canonical display emoji and label mapping for standard CRM statuses
-export function getStatusPresentation(status: string): { label: string; emoji: string } {
-  const s = (status || '').trim();
-  if (s.includes('O‘qishga qoldi') || s.includes('O\'qishga qoldi') || s.toLowerCase().includes('qoldi')) {
-    return { label: 'Keldi', emoji: '🟢' };
-  }
-  if (s.includes('Keyinroq keladi') || s.toLowerCase().includes('keyinroq')) {
-    return { label: 'Keyinroq keladi', emoji: '🟡' };
-  }
-  if (s.includes('Rad etdi') || s.toLowerCase().includes('rad')) {
-    return { label: 'Rad etdi', emoji: '🔴' };
-  }
-  if (s.includes('Sinov darsiga') || s.toLowerCase().includes('sinov')) {
-    return { label: 'Sinovda', emoji: '🔵' };
-  }
-  if (s.includes('Bog‘lanilmadi') || s.includes('Bog\'lanilmadi') || s.toLowerCase().includes('bog')) {
-    return { label: 'Bog‘lanilmadi', emoji: '⚪' };
-  }
-  if (s.includes('Yangi murojaat') || s.toLowerCase().includes('yangi')) {
-    return { label: 'Yangi murojaat', emoji: '🟡' };
+// Telegram botda faqat quyidagi 5 ta holat bo'ladi:
+// 1. 🆕 Yangi murojaatlar
+// 2. 🔵 Sinov darsida
+// 3. 🟢 O‘qishga qoldi
+// 4. 🔴 Rad etdi
+// 5. 🟡 Keyinroq keladi
+export const CRM_STATUS_CONFIG = [
+  { key: 'yangi', label: 'Yangi murojaatlar', emoji: '🆕' },
+  { key: 'sinov', label: 'Sinov darsida', emoji: '🔵' },
+  { key: 'oqishga_qoldi', label: 'O‘qishga qoldi', emoji: '🟢' },
+  { key: 'rad', label: 'Rad etdi', emoji: '🔴' },
+  { key: 'keyinroq', label: 'Keyinroq keladi', emoji: '🟡' },
+] as const;
+
+export type CRMStatusKey = typeof CRM_STATUS_CONFIG[number]['key'];
+
+/**
+ * Maps any raw student status string from CRM database to the exact 5 CRM categories
+ */
+export function classifyStudentStatus(s: Student): CRMStatusKey {
+  const status = (s.status || '').trim();
+
+  // 1. O'qishga qoldi ('🟢 O‘qishga qoldi')
+  if (
+    status === '🟢 O‘qishga qoldi' ||
+    status.includes('qoldi') ||
+    status.includes('Qoldi') ||
+    status.toLowerCase().includes('oqishga') ||
+    status.toLowerCase().includes('o‘qishga')
+  ) {
+    return 'oqishga_qoldi';
   }
 
-  // Dynamic fallback for any newly added CRM statuses
-  let emoji = '📌';
-  if (s.startsWith('🟢') || s.startsWith('🟡') || s.startsWith('🔴') || s.startsWith('🔵') || s.startsWith('⚪') || s.startsWith('🟠')) {
-    emoji = s.slice(0, 2);
-    return { label: s.slice(2).trim(), emoji };
+  // 2. Sinov darsida ('🟠 Sinov darsiga keldi')
+  if (
+    status === '🟠 Sinov darsiga keldi' ||
+    status.toLowerCase().includes('sinov')
+  ) {
+    return 'sinov';
   }
-  return { label: s || 'Noma‘lum', emoji };
+
+  // 3. Rad etdi ('🔴 Rad etdi')
+  if (
+    status === '🔴 Rad etdi' ||
+    status.toLowerCase().includes('rad')
+  ) {
+    return 'rad';
+  }
+
+  // 4. Keyinroq keladi ('⚪️ Keyinroq keladi')
+  if (
+    status === '⚪️ Keyinroq keladi' ||
+    status.toLowerCase().includes('keyinroq')
+  ) {
+    return 'keyinroq';
+  }
+
+  // 5. Default is Yangi murojaatlar ('🟡 Yangi murojaat')
+  return 'yangi';
 }
-
-// Order of priority for display in reports
-const STATUS_PRIORITY_ORDER: string[] = [
-  'Keldi',
-  'Keyinroq keladi',
-  'Rad etdi',
-  'Sinovda',
-  'Bog‘lanilmadi',
-  'Yangi murojaat'
-];
 
 export function computeStatusBreakdown(studentList: Student[]): StatusItemStat[] {
   const total = studentList.length;
-  const countMap = new Map<string, { count: number; rawStatuses: Set<string>; emoji: string; label: string }>();
+  const counts: Record<CRMStatusKey, number> = {
+    yangi: 0,
+    sinov: 0,
+    oqishga_qoldi: 0,
+    rad: 0,
+    keyinroq: 0
+  };
 
   studentList.forEach(s => {
-    const raw = s.status || '🟡 Yangi murojaat';
-    const { label, emoji } = getStatusPresentation(raw);
-    const key = label;
-
-    if (!countMap.has(key)) {
-      countMap.set(key, { count: 0, rawStatuses: new Set(), emoji, label });
-    }
-    const item = countMap.get(key)!;
-    item.count += 1;
-    item.rawStatuses.add(raw);
+    const key = classifyStudentStatus(s);
+    counts[key] = (counts[key] || 0) + 1;
   });
 
-  // Ensure standard categories appear if there are students, or keep what exists
-  STATUS_PRIORITY_ORDER.forEach(label => {
-    if (!countMap.has(label)) {
-      const defaultEmoji = getStatusPresentation(label).emoji;
-      countMap.set(label, { count: 0, rawStatuses: new Set([label]), emoji: defaultEmoji, label });
-    }
-  });
-
-  const result: StatusItemStat[] = [];
-  countMap.forEach(({ count, emoji, label }) => {
+  return CRM_STATUS_CONFIG.map(cfg => {
+    const count = counts[cfg.key] || 0;
+    // status soni / jami murojaat * 100
     const percentage = total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0.0;
-    result.push({
-      rawStatus: label,
-      displayLabel: label,
-      emoji,
+    return {
+      rawStatus: cfg.key,
+      displayLabel: cfg.label,
+      emoji: cfg.emoji,
       count,
       percentage
-    });
+    };
   });
-
-  // Sort by defined priority
-  result.sort((a, b) => {
-    const idxA = STATUS_PRIORITY_ORDER.indexOf(a.displayLabel);
-    const idxB = STATUS_PRIORITY_ORDER.indexOf(b.displayLabel);
-    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-    if (idxA !== -1) return -1;
-    if (idxB !== -1) return 1;
-    return b.count - a.count;
-  });
-
-  return result;
 }
 
 // Generate comprehensive stats across branches and overall
@@ -337,82 +337,41 @@ export function calculateCRMStats(
  * Formats statistics by branch and overall summary
  */
 export function formatFullStatsTelegramMessage(stats: OverallStatsResult): string {
-  const lines: string[] = [];
-
-  lines.push(`📊 <b>MAGISTR REGISTRATSIYA STATISTIKASI</b>`);
-  lines.push(`📅 <b>Davr:</b> ${stats.periodTitle}`);
-  lines.push(`━━━━━━━━━━━━━━━━━━`);
-
-  // Filiallar bo'yicha
-  if (stats.branches.length > 0) {
-    stats.branches.forEach((br, idx) => {
-      lines.push(``);
-      lines.push(`🏢 <b>${br.branchName.toUpperCase()}</b>`);
-      lines.push(`🆕 Yangi murojaatlar: <b>${br.totalStudents} ta</b>`);
-      lines.push(``);
-      lines.push(`Holatlar:`);
-
-      br.statuses.forEach(st => {
-        lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta — ${st.percentage.toFixed(1)}%</b>`);
-      });
-
-      if (idx < stats.branches.length - 1) {
-        lines.push(`──────────────────`);
-      }
-    });
-  } else {
-    lines.push(``);
-    lines.push(`<i>Ushbu davrda hech qanday murojaat qayd etilmagan.</i>`);
-  }
-
-  // Umumiy ko'rsatkich
-  lines.push(``);
-  lines.push(`━━━━━━━━━━━━━━━━━━`);
-  lines.push(`📈 <b>UMUMIY KO‘RSATKICH</b>`);
-  lines.push(`🆕 Jami murojaatlar: <b>${stats.totalStudents} ta</b>`);
-  lines.push(``);
-
-  stats.overallStatuses.forEach(st => {
-    lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta — ${st.percentage.toFixed(1)}%</b>`);
-  });
-  lines.push(`━━━━━━━━━━━━━━━━━━`);
-
-  return lines.join('\n');
+  return formatAllBranchesSummaryTelegramMessage(stats);
 }
 
 /**
- * Requirement #8:
- * BARCHA FILIALLARNI BIR VAQTDA KO‘RISH
- * Har bir filial soni, keyin JAMI, keyin umumiy statuslar foizlari bilan.
+ * Requirement #3 & #4 & #8:
+ * BARCHA FILIALLAR STATISTIKASI
  */
 export function formatAllBranchesSummaryTelegramMessage(stats: OverallStatsResult): string {
   const lines: string[] = [];
 
-  lines.push(`🌐 <b>BARCHA FILIALLAR HISOBOTI</b>`);
+  lines.push(`🌐 <b>BARCHA FILIALLAR STATISTIKASI</b>`);
   lines.push(`📅 <b>Davr:</b> ${stats.periodTitle}`);
   lines.push(`━━━━━━━━━━━━━━━━━━`);
-
-  stats.branches.forEach(br => {
-    lines.push(`🏢 <b>${br.branchName.toUpperCase()}</b>`);
-    lines.push(`<b>${br.totalStudents} ta murojaat</b>\n`);
-  });
-
-  lines.push(`📊 <b>JAMI</b>`);
-  lines.push(`<b>${stats.totalStudents} ta murojaat</b>\n`);
-  lines.push(`━━━━━━━━━━━━━━━━━━`);
-  lines.push(`Umumiy statuslar bo‘yicha taqsimot:`);
+  lines.push(`📋 Jami murojaat: <b>${stats.totalStudents} ta</b>\n`);
 
   stats.overallStatuses.forEach(st => {
-    lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta — ${st.percentage.toFixed(1)}%</b>`);
+    lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta</b> <i>(${st.percentage}%)</i>`);
   });
+
+  if (stats.branches.length > 0) {
+    lines.push(`━━━━━━━━━━━━━━━━━━`);
+    lines.push(`🏢 <b>Filiallar kesimida jami:</b>`);
+    stats.branches.forEach(br => {
+      lines.push(`• ${br.branchName}: <b>${br.totalStudents} ta</b>`);
+    });
+  }
+
   lines.push(`━━━━━━━━━━━━━━━━━━`);
 
   return lines.join('\n');
 }
 
 /**
- * Requirement #10 & #7:
- * Formats single branch statistics
+ * Requirement #1 & #2 & #3 & #4:
+ * Formats single branch statistics matching CRM dashboard exactly
  */
 export function formatSingleBranchTelegramMessage(
   branchName: string,
@@ -421,20 +380,162 @@ export function formatSingleBranchTelegramMessage(
   const lines: string[] = [];
   const br = stats.branches.find(b => b.branchName.toLowerCase() === branchName.toLowerCase()) || stats.branches[0];
 
-  lines.push(`🏢 <b>${branchName.toUpperCase()} FILIALI</b>`);
+  lines.push(`🏢 <b>${branchName.toUpperCase()}</b>`);
   lines.push(`📅 <b>Davr:</b> ${stats.periodTitle}`);
   lines.push(`━━━━━━━━━━━━━━━━━━`);
 
-  if (br) {
-    lines.push(`🆕 Yangi murojaatlar: <b>${br.totalStudents} ta</b>\n`);
-    lines.push(`Holatlar bo‘yicha taqsimot:`);
+  const total = br ? br.totalStudents : 0;
+  lines.push(`📋 Jami murojaat: <b>${total} ta</b>\n`);
+
+  if (br && br.statuses.length > 0) {
     br.statuses.forEach(st => {
-      lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta — ${st.percentage.toFixed(1)}%</b>`);
+      lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta</b> <i>(${st.percentage}%)</i>`);
     });
   } else {
-    lines.push(`<i>Bu filialda ushbu davr uchun murojaatlar topilmadi.</i>`);
+    lines.push(`<i>Ushbu filialda ushbu davr uchun murojaatlar topilmadi.</i>`);
   }
   lines.push(`━━━━━━━━━━━━━━━━━━`);
+
+  return lines.join('\n');
+}
+
+// -------------------------------------------------------------
+// SOURCES (MANBALAR) STATS LOGIC
+// -------------------------------------------------------------
+export interface SourceItemStat {
+  sourceName: string;
+  emoji: string;
+  count: number;
+  percentage: number;
+}
+
+export interface CRMSourcesResult {
+  periodTitle: string;
+  totalStudents: number;
+  branchName?: string;
+  sources: SourceItemStat[];
+  branches: { branchId: string; branchName: string; totalStudents: number }[];
+}
+
+export function getSourceEmoji(sourceName: string): string {
+  const s = (sourceName || '').trim().toLowerCase();
+  if (s.includes('telegram')) return '📱';
+  if (s.includes('instagram')) return '📸';
+  if (s.includes('do‘st') || s.includes("do'st") || s.includes('dost') || s.includes('tavsiya')) return '👥';
+  if (s.includes('o‘qituvchi') || s.includes("o'qituvchi") || s.includes('ustoz')) return '👨‍🏫';
+  if (s.includes('magistr') || s.includes('o‘zi bilardi') || s.includes("o'zi bilardi") || s.includes('o‘zi') || s.includes("o'zi")) return '🏫';
+  if (s.includes('facebook')) return '🌐';
+  if (s.includes('tiktok')) return '🎵';
+  if (s.includes('youtube')) return '🎥';
+  if (s.includes('banner') || s.includes('reklama') || s.includes('flaer') || s.includes('tashqi')) return '🪧';
+  if (s.includes('boshqa')) return '📝';
+
+  // Check if string already starts with an emoji
+  const match = (sourceName || '').trim().match(/^(\p{Emoji_Presentation}|\p{Extended_Pictographic})/u);
+  if (match) return match[0];
+
+  return '📌';
+}
+
+export function computeSourcesBreakdown(studentList: Student[]): SourceItemStat[] {
+  const total = studentList.length;
+  const countMap = new Map<string, number>();
+
+  studentList.forEach(s => {
+    const raw = (s.source || '').trim();
+    const sourceName = raw || 'Boshqa';
+    countMap.set(sourceName, (countMap.get(sourceName) || 0) + 1);
+  });
+
+  const result: SourceItemStat[] = [];
+  countMap.forEach((count, sourceName) => {
+    const percentage = total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0.0;
+    result.push({
+      sourceName,
+      emoji: getSourceEmoji(sourceName),
+      count,
+      percentage
+    });
+  });
+
+  // Sort: highest count first
+  result.sort((a, b) => b.count - a.count);
+  return result;
+}
+
+export function calculateCRMSources(
+  students: Student[],
+  branches: Branch[],
+  period: PeriodType = 'all',
+  customDateYMD?: string,
+  filterBranchId?: string
+): CRMSourcesResult {
+  const { filtered, periodTitle } = filterStudentsByPeriod(students, period, customDateYMD);
+
+  const branchMap = new Map<string, string>();
+  if (branches && branches.length > 0) {
+    branches.filter(b => b.isActive !== false).forEach(b => branchMap.set(b.id, b.name));
+  }
+  if (!branchMap.has(DEFAULT_BRANCH_ID)) {
+    branchMap.set(DEFAULT_BRANCH_ID, 'Guliston 1-filial');
+  }
+
+  filtered.forEach(s => {
+    const bId = s.branchId || DEFAULT_BRANCH_ID;
+    if (!branchMap.has(bId)) {
+      branchMap.set(bId, s.branchName || bId);
+    }
+  });
+
+  const branchesSummary: { branchId: string; branchName: string; totalStudents: number }[] = [];
+  branchMap.forEach((name, id) => {
+    const bCount = filtered.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === id).length;
+    branchesSummary.push({ branchId: id, branchName: name, totalStudents: bCount });
+  });
+
+  const effectiveStudents = filterBranchId && filterBranchId !== 'all'
+    ? filtered.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === filterBranchId)
+    : filtered;
+
+  const branchName = filterBranchId && filterBranchId !== 'all'
+    ? branchMap.get(filterBranchId) || filterBranchId
+    : undefined;
+
+  const sources = computeSourcesBreakdown(effectiveStudents);
+
+  return {
+    periodTitle,
+    totalStudents: effectiveStudents.length,
+    branchName,
+    sources,
+    branches: branchesSummary
+  };
+}
+
+export function formatSourcesTelegramMessage(
+  data: CRMSourcesResult
+): string {
+  const lines: string[] = [];
+
+  if (data.branchName) {
+    lines.push(`🏢 <b>${data.branchName.toUpperCase()} MANBALARI</b>`);
+  } else {
+    lines.push(`📌 <b>BARCHA FILIALLAR MANBALARI</b>`);
+  }
+
+  lines.push(`📅 <b>Davr:</b> ${data.periodTitle}`);
+  lines.push(`━━━━━━━━━━━━━━━━━━`);
+
+  if (data.sources.length > 0) {
+    data.sources.forEach(src => {
+      lines.push(`${src.emoji} ${src.sourceName}: <b>${src.count} ta</b> — <b>${src.percentage.toFixed(1)}%</b>`);
+    });
+  } else {
+    lines.push(`<i>Ushbu davrda hech qanday murojaat qayd etilmagan.</i>`);
+  }
+
+  lines.push(`━━━━━━━━━━━━━━━━━━`);
+  lines.push(`📋 Jami: <b>${data.totalStudents} ta</b>`);
 
   return lines.join('\n');
 }
@@ -444,9 +545,9 @@ export function formatSingleBranchTelegramMessage(
  */
 export const BOT_MAIN_MENU_KEYBOARD = {
   keyboard: [
-    [{ text: '📊 Statistika' }, { text: '📅 Kunlik hisobot' }],
-    [{ text: '🏢 Filiallar' }, { text: '📈 Umumiy ko‘rsatkich' }],
-    [{ text: '📋 Bugungi vazifalar' }, { text: '🔄 Yangilash' }]
+    [{ text: '📊 Statistika' }, { text: '📌 Manba' }],
+    [{ text: '📅 Kunlik hisobot' }, { text: '🏢 Filiallar' }],
+    [{ text: '📈 Umumiy ko‘rsatkich' }, { text: '🔄 Yangilash' }]
   ],
   resize_keyboard: true,
   is_persistent: true
@@ -601,21 +702,21 @@ export function formatTodayQuickReportMessage(stats: OverallStatsResult, todayYM
   const lines: string[] = [];
   const uzDate = formatUzbekShortDate(todayYMD);
 
-  lines.push(`📅 <b>BUGUNGI HISOBOT (${uzDate})</b>`);
+  lines.push(`📅 <b>BUGUNGI STATISTIKA (${uzDate})</b>`);
   lines.push(`━━━━━━━━━━━━━━━━━━`);
-
-  stats.branches.forEach(b => {
-    lines.push(`🏢 <b>${b.branchName}</b> — <b>${b.totalStudents} ta</b> murojaat`);
-  });
-
-  lines.push(``);
-  lines.push(`📊 <b>Jami — ${stats.totalStudents} ta murojaat</b>`);
-  lines.push(`━━━━━━━━━━━━━━━━━━`);
-  lines.push(`Holatlar bo‘yicha taqsimot:`);
+  lines.push(`📋 Jami murojaat: <b>${stats.totalStudents} ta</b>\n`);
 
   stats.overallStatuses.forEach(st => {
-    lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta — ${st.percentage.toFixed(1)}%</b>`);
+    lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta</b> <i>(${st.percentage}%)</i>`);
   });
+
+  if (stats.branches.length > 0) {
+    lines.push(`━━━━━━━━━━━━━━━━━━`);
+    lines.push(`🏢 <b>Filiallar kesimida:</b>`);
+    stats.branches.forEach(b => {
+      lines.push(`• ${b.branchName}: <b>${b.totalStudents} ta</b>`);
+    });
+  }
   lines.push(`━━━━━━━━━━━━━━━━━━`);
 
   return lines.join('\n');
@@ -643,33 +744,25 @@ export function format2359DailyReportMessage(
   stats.branches.forEach((br) => {
     lines.push(``);
     lines.push(`🏢 <b>${br.branchName.toUpperCase()}</b>`);
-    lines.push(`🆕 Yangi murojaat: <b>${br.totalStudents} ta</b>`);
-    lines.push(``);
+    lines.push(`📋 Jami murojaat: <b>${br.totalStudents} ta</b>\n`);
 
     br.statuses.forEach(st => {
-      // Format short label for 23:59 message as specified in requirement
-      let shortLabel = st.displayLabel;
-      if (shortLabel === 'Keyinroq keladi') shortLabel = 'Keyinroq';
-      lines.push(`${st.emoji} ${shortLabel}: <b>${st.count} ta — ${st.percentage.toFixed(1)}%</b>`);
+      lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta</b> <i>(${st.percentage}%)</i>`);
     });
 
-    lines.push(``);
-    lines.push(`━━━━━━━━━━━━━━━━━━`);
+    lines.push(`──────────────────`);
   });
 
   lines.push(``);
-  lines.push(`📈 <b>UMUMIY</b>`);
-  lines.push(`🆕 Jami: <b>${stats.totalStudents} ta</b>`);
+  lines.push(`📈 <b>UMUMIY NATIJA</b>`);
+  lines.push(`📋 Jami murojaat: <b>${stats.totalStudents} ta</b>\n`);
 
   stats.overallStatuses.forEach(st => {
-    let shortLabel = st.displayLabel;
-    if (shortLabel === 'Keyinroq keladi') shortLabel = 'Keyinroq';
-    lines.push(`${st.emoji} ${shortLabel}: <b>${st.count} ta — ${st.percentage.toFixed(1)}%</b>`);
+    lines.push(`${st.emoji} ${st.displayLabel}: <b>${st.count} ta</b> <i>(${st.percentage}%)</i>`);
   });
 
-  lines.push(``);
   lines.push(`━━━━━━━━━━━━━━━━━━`);
-  lines.push(`<i>🤖 MAGISTR CRM tizimidan avtomatik kunlik xulosa (23:59)</i>`);
+  lines.push(`<i>🤖 MAGISTR CRM tizimidan avtomatik kunlik hisobot</i>`);
 
   return lines.join('\n');
 }
