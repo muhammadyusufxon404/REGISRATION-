@@ -60,6 +60,56 @@ export const BOT_INSTANCE_ID = process.env.RAILWAY_REPLICA_ID ||
   `inst_${process.pid}_${Math.random().toString(36).substring(2, 8)}`;
 
 let isHoldingLease = false;
+let isLifecycleInitialized = false;
+
+// Environment detection helpers to ensure Telegram Polling runs ONLY in production Railway
+export function isRailwayEnvironment(): boolean {
+  return Boolean(
+    process.env.RAILWAY_ENVIRONMENT || 
+    process.env.RAILWAY_PROJECT_ID || 
+    process.env.RAILWAY_SERVICE_ID || 
+    process.env.RAILWAY_DEPLOYMENT_ID || 
+    process.env.RAILWAY_STATIC_URL || 
+    process.env.RAILWAY_PUBLIC_DOMAIN || 
+    process.env.RAILWAY_GIT_COMMIT_SHA
+  );
+}
+
+export function isDevOrPreviewEnvironment(): boolean {
+  // Google Cloud Run preview container in AI Studio
+  if (process.env.K_SERVICE && process.env.K_SERVICE.includes('ais-')) {
+    return true;
+  }
+  // Local development outside Railway
+  if (process.env.NODE_ENV === 'development' && !isRailwayEnvironment()) {
+    return true;
+  }
+  return false;
+}
+
+export function shouldRunTelegramPolling(): boolean {
+  // 1. Explicit kill-switch override
+  if (process.env.DISABLE_TELEGRAM_BOT === 'true' || process.env.DISABLE_TELEGRAM_POLLING === 'true') {
+    return false;
+  }
+  // 2. Explicit opt-in override
+  if (process.env.ENABLE_TELEGRAM_BOT === 'true' || process.env.ENABLE_TELEGRAM_POLLING === 'true') {
+    return true;
+  }
+
+  // 3. AI Studio / Preview dev server MUST NEVER poll Telegram
+  // This is the #1 root cause of 409 Conflict with Railway production instance!
+  if (isDevOrPreviewEnvironment()) {
+    return false;
+  }
+
+  // 4. Railway production or standard production deployment
+  if (isRailwayEnvironment() || process.env.NODE_ENV === 'production') {
+    return true;
+  }
+
+  return false;
+}
 
 // Resolve effective Telegram Bot Token:
 // 1. Super Admin configured token from CRM / Firestore settings
@@ -97,7 +147,7 @@ async function tryAcquireOrRenewLease(): Promise<boolean> {
     const leaseRef = doc(db, 'system_settings', 'telegram_bot_lease');
     const snap = await getDoc(leaseRef);
     const now = Date.now();
-    const LEASE_DURATION_MS = 30000;
+    const LEASE_DURATION_MS = 25000;
 
     if (snap.exists()) {
       const data = snap.data();
@@ -108,7 +158,7 @@ async function tryAcquireOrRenewLease(): Promise<boolean> {
       if (!isCurrentHolder && !isExpired) {
         // Another replica/instance currently holds the active lease
         if (isHoldingLease) {
-          console.log(`[TELEGRAM_BOT] Relinquishing polling lease to leader ${data.holderId}`);
+          console.log(`[TELEGRAM_BOT] Relinquishing polling lease to active leader ${data.holderId}`);
           isHoldingLease = false;
         }
         return false;
@@ -132,7 +182,7 @@ async function tryAcquireOrRenewLease(): Promise<boolean> {
     }
     return true;
   } catch (err: any) {
-    // If Firestore is temporarily unreachable, allow local instance to proceed safely
+    console.warn('[TELEGRAM_BOT] Firestore lease notice:', err.message || err);
     return true;
   }
 }
@@ -140,11 +190,12 @@ async function tryAcquireOrRenewLease(): Promise<boolean> {
 async function releaseLease(): Promise<void> {
   if (!isHoldingLease) return;
   try {
+    isHoldingLease = false;
     const leaseRef = doc(db, 'system_settings', 'telegram_bot_lease');
     const snap = await getDoc(leaseRef);
     if (snap.exists() && snap.data()?.holderId === BOT_INSTANCE_ID) {
       await deleteDoc(leaseRef);
-      console.log(`[TELEGRAM_BOT] Instance [${BOT_INSTANCE_ID}] released polling lease.`);
+      console.log(`[TELEGRAM_BOT] Instance [${BOT_INSTANCE_ID}] cleanly released polling lease.`);
     }
   } catch (e) {
     // Suppress release error during shutdown
@@ -533,6 +584,12 @@ export async function handleTelegramUpdate(update: any, token: string) {
 // 24/7 SINGLE-INSTANCE LONG POLLING LOOP WITH DISTRIBUTED LEASE
 // -------------------------------------------------------------
 async function runPollingLoop() {
+  if (!shouldRunTelegramPolling()) {
+    isPollingActive = false;
+    botConfig.pollingStatus = 'idle';
+    return;
+  }
+
   const token = getEffectiveBotToken();
   if (!token) {
     botConfig.pollingStatus = 'idle';
@@ -567,7 +624,7 @@ async function runPollingLoop() {
 
   while (isPollingActive && epoch === currentPollingEpoch) {
     const activeToken = getEffectiveBotToken();
-    if (!botConfig.isActive || !activeToken) {
+    if (!botConfig.isActive || !activeToken || !shouldRunTelegramPolling()) {
       break;
     }
 
@@ -634,18 +691,22 @@ async function runPollingLoop() {
 
         if (res.error_code === 409 || desc.includes('Conflict')) {
           consecutive409Errors++;
-          // Exponential backoff: 6s, 12s, 18s, up to 30s to allow older replica/process to shut down cleanly
-          const backoffMs = Math.min(30000, 6000 * Math.min(consecutive409Errors, 5));
-          console.warn(`[TELEGRAM_BOT] 409 Conflict: Another bot instance or lingering connection is active. Backing off for ${Math.round(backoffMs/1000)}s (attempt #${consecutive409Errors})...`);
+          console.warn(`[TELEGRAM_BOT] 409 Conflict: Another bot instance or lingering connection detected (attempt #${consecutive409Errors}).`);
           botConfig.pollingStatus = 'conflict_backoff';
 
-          // If 409s persist, try clearing webhook in case a dangling webhook was registered
-          if (consecutive409Errors === 2 || consecutive409Errors === 4) {
-            try {
-              await callTelegramApi('deleteWebhook', activeToken, { drop_pending_updates: false }, 10000, pollingAbortController.signal);
-            } catch {}
+          // Force terminate hanging webhook or old long-poll on Telegram server
+          try {
+            await callTelegramApi('deleteWebhook', activeToken, { drop_pending_updates: false }, 8000, pollingAbortController.signal);
+            await callTelegramApi('getUpdates', activeToken, { offset: -1, limit: 1, timeout: 0 }, 4000, pollingAbortController.signal);
+          } catch {}
+
+          // If another instance holds the lease or conflicts repeatedly, release lease and stand by
+          if (consecutive409Errors >= 3) {
+            console.warn('[TELEGRAM_BOT] Multiple 409s detected. Yielding leader lease to other instance...');
+            await releaseLease();
           }
 
+          const backoffMs = Math.min(25000, 5000 * consecutive409Errors);
           await sleepWithSignal(backoffMs, pollingAbortController.signal);
           continue;
         } else if (res.error_code === 401 || desc.includes('Unauthorized')) {
@@ -684,7 +745,9 @@ export async function stopBotPollingAsync(): Promise<void> {
   currentPollingEpoch++; // Instantly invalidates any running loop
   isPollingActive = false;
   if (pollingAbortController) {
-    pollingAbortController.abort();
+    try {
+      pollingAbortController.abort();
+    } catch {}
     pollingAbortController = null;
   }
   botConfig.pollingStatus = 'idle';
@@ -693,9 +756,17 @@ export async function stopBotPollingAsync(): Promise<void> {
 
   // Wait briefly for in-flight getUpdates to exit
   let waitTicks = 0;
-  while (isGetUpdatesInFlight && waitTicks < 20) {
+  while (isGetUpdatesInFlight && waitTicks < 25) {
     await new Promise(r => setTimeout(r, 100));
     waitTicks++;
+  }
+
+  // Cancel any waiting long-poll request on Telegram servers using timeout=0
+  const token = getEffectiveBotToken();
+  if (token) {
+    try {
+      await callTelegramApi('getUpdates', token, { offset: -1, limit: 1, timeout: 0 }, 4000);
+    } catch {}
   }
 }
 
@@ -705,6 +776,12 @@ export function stopBotPolling() {
 
 // Debounced restart to avoid race conditions when multiple events occur in quick succession
 export function restartBotPolling() {
+  if (!shouldRunTelegramPolling()) {
+    isPollingActive = false;
+    botConfig.pollingStatus = 'idle';
+    return;
+  }
+
   if (restartDebounceTimer) {
     clearTimeout(restartDebounceTimer);
   }
@@ -712,15 +789,41 @@ export function restartBotPolling() {
     restartDebounceTimer = null;
     await stopBotPollingAsync();
     const token = getEffectiveBotToken();
-    if (botConfig.isActive && token) {
+    if (botConfig.isActive && token && shouldRunTelegramPolling()) {
       runPollingLoop().catch(e => console.error('[TELEGRAM_BOT] Polling loop start error:', e));
     }
   }, 350);
 }
 
+// Unified lifecycle supervisor: ensures polling, watchdog, and cron jobs start EXACTLY ONCE
+export function startTelegramPollingLifecycle() {
+  if (!shouldRunTelegramPolling()) {
+    console.log(`[TELEGRAM_BOT] [Instance: ${BOT_INSTANCE_ID}] Polling is DISABLED in this environment (${isDevOrPreviewEnvironment() ? 'AI Studio Dev/Preview' : 'Development'}). Polling runs exclusively on Railway production.`);
+    botConfig.pollingStatus = 'idle';
+    return;
+  }
+
+  if (isLifecycleInitialized) {
+    console.log('[TELEGRAM_BOT] Polling lifecycle already initialized. Skipping duplicate startup call.');
+    return;
+  }
+  isLifecycleInitialized = true;
+
+  console.log(`[TELEGRAM_BOT] [Instance: ${BOT_INSTANCE_ID}] Initializing single 24/7 Railway production polling lifecycle...`);
+
+  // Start Watchdog Supervisor (checks heartbeat and auto-recovers hung loops)
+  startWatchdog();
+
+  // Start Timely Scheduled Cron Jobs (23:59 report & 09:00 morning digest)
+  startScheduledJobs();
+
+  // Start the single polling loop
+  restartBotPolling();
+}
+
 // Unified export for bot lifecycle start
 export function startTelegramBot() {
-  restartBotPolling();
+  startTelegramPollingLifecycle();
 }
 
 // -------------------------------------------------------------
@@ -732,16 +835,23 @@ export function startWatchdog() {
 
   watchdogInterval = setInterval(() => {
     try {
+      if (!shouldRunTelegramPolling()) {
+        if (isPollingActive) {
+          stopBotPolling();
+        }
+        return;
+      }
+
       const token = getEffectiveBotToken();
       if (botConfig.isActive && token) {
         const now = Date.now();
-        // If not polling, start it
-        if (!isPollingActive) {
+        // If not polling and not in standby, start it
+        if (!isPollingActive && botConfig.pollingStatus !== 'standby') {
           console.log('[TELEGRAM_WATCHDOG] Bot is active but polling is inactive. Starting single polling loop...');
           runPollingLoop().catch(e => console.error('[TELEGRAM_WATCHDOG] Start error:', e));
         } 
         // If polling appears hung (> 90 seconds without heartbeat)
-        else if (now - lastPollHeartbeat > 90000 && !isGetUpdatesInFlight) {
+        else if (now - lastPollHeartbeat > 90000 && !isGetUpdatesInFlight && isPollingActive) {
           console.warn('[TELEGRAM_WATCHDOG] Polling loop appears hung (>90s). Restarting cleanly...');
           restartBotPolling();
         }
@@ -960,20 +1070,18 @@ async function loadInitialDataFromFirestore() {
     cachedReminders = rList;
 
     console.log(`[TELEGRAM_BOT] Initial boot data ready: ${cachedStudents.length} students, ${cachedBranches.length} branches, ${cachedTelegramUsers.length} users, ${cachedReminders.length} reminders.`);
-
-    // Start single polling loop immediately if active
-    const activeToken = getEffectiveBotToken();
-    if (botConfig.isActive && activeToken) {
-      restartBotPolling();
-    }
   } catch (err: any) {
     console.warn('[TELEGRAM_BOT] Initial data load warning (real-time listeners will populate):', err.message || err);
   }
 }
 
 export function initializeBotSync() {
-  // Load initial data immediately on server boot
-  loadInitialDataFromFirestore().catch(e => console.error('[TELEGRAM_BOT] Error in loadInitialDataFromFirestore:', e));
+  // Load initial data immediately on server boot, then initiate single polling lifecycle
+  loadInitialDataFromFirestore()
+    .then(() => {
+      startTelegramPollingLifecycle();
+    })
+    .catch(e => console.error('[TELEGRAM_BOT] Error in loadInitialDataFromFirestore:', e));
 
   // 1. Listen to Students (Real-Time)
   try {
@@ -1097,9 +1205,12 @@ export function initializeBotSync() {
 
         console.log(`[TELEGRAM_BOT] Config updated from Firestore. Active: ${botConfig.isActive}, Username: ${botConfig.botUsername || 'None'}`);
 
-        // Avoid duplicate boot-time restarts; only restart if token or active status changed
-        if (!isFirstConfigSnapshot && (prevToken !== botConfig.botToken || prevActive !== botConfig.isActive)) {
-          restartBotPolling();
+        // Avoid duplicate boot-time restarts; only restart if token or active status changed and in production
+        if (!isFirstConfigSnapshot && shouldRunTelegramPolling()) {
+          if (prevToken !== botConfig.botToken || prevActive !== botConfig.isActive) {
+            console.log('[TELEGRAM_BOT] Bot token or active status changed. Restarting polling loop cleanly...');
+            restartBotPolling();
+          }
         }
         isFirstConfigSnapshot = false;
       }
@@ -1109,12 +1220,6 @@ export function initializeBotSync() {
   } catch (e) {
     console.error('[TELEGRAM_BOT] Error setting up config listener:', e);
   }
-
-  // 7. Start 24/7 Watchdog Supervisor
-  startWatchdog();
-
-  // 8. Start Timely Scheduled Jobs (23:59 report & 09:00 morning digest)
-  startScheduledJobs();
 }
 
 // -------------------------------------------------------------
@@ -1422,9 +1527,16 @@ export function getBotDiagnostics() {
   const activeUsers = cachedTelegramUsers.filter(u => u.active && u.telegramId);
   const now = Date.now();
   const secondsSinceHeartbeat = Math.round((now - lastPollHeartbeat) / 1000);
+  const isPollingAllowed = shouldRunTelegramPolling();
+  const isRailway = isRailwayEnvironment();
+  const isDev = isDevOrPreviewEnvironment();
 
   return {
     uptime: process.uptime(),
+    instanceId: BOT_INSTANCE_ID,
+    environment: isRailway ? 'railway_production' : (isDev ? 'development_preview' : 'production'),
+    isPollingAllowed,
+    isLeader: isHoldingLease,
     isPollingActive,
     pollingStatus: botConfig.pollingStatus || (isPollingActive ? 'running' : 'idle'),
     secondsSinceHeartbeat,

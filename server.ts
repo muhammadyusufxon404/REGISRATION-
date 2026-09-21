@@ -71,6 +71,7 @@ async function startServer() {
       const config = getBotConfig();
       const users = getCachedTelegramUsers();
       const activeUsersCount = users.filter(u => u.active).length;
+      const diag = getBotDiagnostics();
 
       res.json({
         success: true,
@@ -84,6 +85,12 @@ async function startServer() {
         activeUsersCount,
         lastTestedAt: config.lastTestedAt || null,
         lastDailyReportSentAt: config.lastDailyReportSentAt || null,
+        environment: diag.environment,
+        isPollingAllowed: diag.isPollingAllowed,
+        isPollingActive: diag.isPollingActive,
+        pollingStatus: diag.pollingStatus,
+        isLeader: diag.isLeader,
+        instanceId: diag.instanceId,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || "Status yuklanmadi" });
