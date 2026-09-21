@@ -53,6 +53,15 @@ let scheduledJobsInterval: NodeJS.Timeout | null = null;
 let restartDebounceTimer: NodeJS.Timeout | null = null;
 let userStates = new Map<string, { waitingForCustomDate?: boolean; selectedPeriod?: PeriodType }>();
 
+// Tracking last active menu message ID per user/chat to guarantee only 1 active menu message remains
+export const userLastBotMessageId = new Map<string, number>();
+
+// Deduplication state to prevent duplicate processing of updates and rapid button clicks
+const processedUpdateIds = new Set<number>();
+const processedCallbackQueryIds = new Set<string>();
+const userLastCallbackClick = new Map<string, number>(); // senderId:data -> timestamp
+const sentAlertsInMemory = new Set<string>(); // studentId -> alert already sent
+
 // Unique identifier for this process/replica to coordinate leader polling in Railway
 export const BOT_INSTANCE_ID = process.env.RAILWAY_REPLICA_ID || 
   process.env.RAILWAY_DEPLOYMENT_ID || 
@@ -293,6 +302,99 @@ export async function sendTelegramMessage(
   return { ok: false, error: res?.description || "Xabar yuborishda xatolik yuz berdi" };
 }
 
+// -------------------------------------------------------------
+// MESSAGE LIFECYCLE MANAGEMENT: DELETE OLD ACTIVE MENU & SEND NEW
+// Ensures only the latest active menu message remains in the chat
+// -------------------------------------------------------------
+export async function deleteTelegramMessage(
+  token: string,
+  chatId: string | number,
+  messageId: number
+): Promise<boolean> {
+  if (!token || !chatId || !messageId) return false;
+  try {
+    const res = await callTelegramApi('deleteMessage', token, {
+      chat_id: chatId,
+      message_id: messageId
+    }, 6000);
+    return Boolean(res && res.ok);
+  } catch (err) {
+    // Non-fatal: if message was already deleted or doesn't exist, proceed smoothly
+    return false;
+  }
+}
+
+export function getLastBotMessageId(userIdOrChatId: string | number): number | undefined {
+  return userLastBotMessageId.get(String(userIdOrChatId).trim());
+}
+
+export async function setLastBotMessageId(
+  userIdOrChatId: string | number,
+  messageId: number
+): Promise<void> {
+  const key = String(userIdOrChatId).trim();
+  userLastBotMessageId.set(key, messageId);
+
+  // Sync with cachedTelegramUsers
+  const user = cachedTelegramUsers.find(
+    u => String(u.telegramId).trim() === key || u.id === key
+  );
+  if (user) {
+    user.lastBotMessageId = messageId;
+    userLastBotMessageId.set(String(user.telegramId).trim(), messageId);
+    if (user.id) {
+      try {
+        await setDoc(doc(db, 'telegram_users', user.id), { lastBotMessageId: messageId }, { merge: true });
+      } catch (err: any) {
+        // Non-fatal Firestore sync warning
+      }
+    }
+  }
+}
+
+export async function sendOrReplaceBotMenuMessage(
+  token: string,
+  chatId: string | number,
+  userId: string,
+  text: string,
+  replyMarkup?: any,
+  specificOldMessageId?: number
+): Promise<{ ok: boolean; messageId?: number; error?: string }> {
+  // Collect message IDs to delete
+  const messageIdsToDelete = new Set<number>();
+  if (specificOldMessageId) {
+    messageIdsToDelete.add(specificOldMessageId);
+  }
+  const lastForUser = getLastBotMessageId(userId);
+  if (lastForUser) {
+    messageIdsToDelete.add(lastForUser);
+  }
+  const lastForChat = getLastBotMessageId(chatId);
+  if (lastForChat) {
+    messageIdsToDelete.add(lastForChat);
+  }
+
+  // 1. Delete previous active message(s) first
+  for (const oldMsgId of messageIdsToDelete) {
+    try {
+      await deleteTelegramMessage(token, chatId, oldMsgId);
+    } catch (e) {
+      // Ignored if already deleted or expired
+    }
+  }
+
+  // 2. Send the new active message
+  const result = await sendTelegramMessage(token, chatId, text, replyMarkup);
+
+  // 3. Store new message ID if sent successfully
+  if (result.ok && result.messageId) {
+    await setLastBotMessageId(userId, result.messageId);
+    userLastBotMessageId.set(String(chatId).trim(), result.messageId);
+  }
+
+  return result;
+}
+
 // Keyboards
 export function getMainMenuReplyKeyboard() {
   return BOT_MAIN_MENU_KEYBOARD;
@@ -364,6 +466,21 @@ export function getBranchesInlineKeyboard(branches: Branch[]) {
 // INCOMING MESSAGE & CALLBACK HANDLER
 // -------------------------------------------------------------
 export async function handleTelegramUpdate(update: any, token: string) {
+  if (!update || typeof update !== 'object') return;
+
+  // Requirement #10: Deduplicate update_id to prevent duplicate handling
+  if (update.update_id) {
+    if (processedUpdateIds.has(update.update_id)) {
+      console.log(`[TELEGRAM_BOT] Duplicate update_id ${update.update_id} skipped.`);
+      return;
+    }
+    processedUpdateIds.add(update.update_id);
+    if (processedUpdateIds.size > 5000) {
+      const firstVal = processedUpdateIds.values().next().value;
+      if (firstVal) processedUpdateIds.delete(firstVal);
+    }
+  }
+
   const message = update.message;
   const callbackQuery = update.callback_query;
 
@@ -383,45 +500,82 @@ export async function handleTelegramUpdate(update: any, token: string) {
     console.warn(`[TELEGRAM_BOT] Unauthorized access attempt from Telegram ID: ${senderId} (User found: ${Boolean(authorizedUser)}, active: ${authorizedUser?.active})`);
     await sendTelegramMessage(token, chatId, formatUnauthorizedMessage());
     if (callbackQuery) {
-      await callTelegramApi('answerCallbackQuery', token, {
-        callback_query_id: callbackQuery.id,
-        text: 'Sizda ushbu botdan foydalanish huquqi mavjud emas.',
-        show_alert: true
-      });
+      try {
+        await callTelegramApi('answerCallbackQuery', token, {
+          callback_query_id: callbackQuery.id,
+          text: 'Sizda ushbu botdan foydalanish huquqi mavjud emas.',
+          show_alert: true
+        });
+      } catch (e) {
+        // Non-fatal
+      }
     }
     return;
   }
 
   // 2. Handle Callback Queries (Inline Buttons)
   if (callbackQuery) {
+    // Requirement #11: callback_query.answer() must be called for every callback
+    try {
+      await callTelegramApi('answerCallbackQuery', token, {
+        callback_query_id: callbackQuery.id
+      }, 4000);
+    } catch (e) {
+      // Non-fatal
+    }
+
+    // Requirement #10: Callback query ID deduplication
+    if (processedCallbackQueryIds.has(callbackQuery.id)) {
+      return;
+    }
+    processedCallbackQueryIds.add(callbackQuery.id);
+    if (processedCallbackQueryIds.size > 2000) {
+      const firstKey = processedCallbackQueryIds.values().next().value;
+      if (firstKey) processedCallbackQueryIds.delete(firstKey);
+    }
+
+    // Requirement #12: Debounce rapid repeated button clicks by the same user
     const data: string = callbackQuery.data || '';
-    await callTelegramApi('answerCallbackQuery', token, { callback_query_id: callbackQuery.id });
+    const clickKey = `${senderId}:${data}`;
+    const now = Date.now();
+    const lastClickTime = userLastCallbackClick.get(clickKey) || 0;
+    if (now - lastClickTime < 1000) {
+      console.log(`[TELEGRAM_BOT] Rapid duplicate click ignored for user ${senderId} on ${data}`);
+      return;
+    }
+    userLastCallbackClick.set(clickKey, now);
+
+    const oldMsgId = callbackQuery.message?.message_id;
 
     // Period selection -> show branch choice (Req #6)
     if (data.startsWith('period:')) {
       const period = data.replace('period:', '') as PeriodType | 'custom_date';
       if (period === 'custom_date') {
         userStates.set(senderId, { waitingForCustomDate: true });
-        await sendTelegramMessage(
+        await sendOrReplaceBotMenuMessage(
           token,
           chatId,
+          senderId,
           `📅 <b>Iltimos, kerakli sanani kiriting:</b>\n\nMasalan: <code>18.09.2026</code> yoki <code>2026-09-18</code>`,
           {
             inline_keyboard: [
               [{ text: '❌ Bekor qilish', callback_data: 'period:today' }]
             ]
-          }
+          },
+          oldMsgId
         );
         return;
       }
 
       // Prompt to choose branch for this period (Requirement #6: "Keyin: Filialni tanlang")
       const branchKeyboard = getBranchSelectionKeyboardForPeriod(cachedBranches, period);
-      await sendTelegramMessage(
+      await sendOrReplaceBotMenuMessage(
         token,
         chatId,
+        senderId,
         `🏢 <b>Filialni tanlang:</b>\n\nTanlangan davr uchun barcha filiallar hisobotini ko‘rish yoki alohida filialni tanlang:`,
-        branchKeyboard
+        branchKeyboard,
+        oldMsgId
       );
       return;
     }
@@ -435,13 +589,13 @@ export async function handleTelegramUpdate(update: any, token: string) {
       if (branchId === 'all') {
         const stats = calculateCRMStats(cachedStudents, cachedBranches, period);
         const text = formatAllBranchesSummaryTelegramMessage(stats);
-        await sendTelegramMessage(token, chatId, text, getPeriodInlineKeyboard());
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, getPeriodInlineKeyboard(), oldMsgId);
       } else {
         const branchObj = cachedBranches.find(b => b.id === branchId);
         const branchName = branchObj ? branchObj.name : (branchId === DEFAULT_BRANCH_ID ? 'Guliston 1-filial' : branchId);
         const stats = calculateCRMStats(cachedStudents, cachedBranches, period, undefined, branchId);
         const text = formatSingleBranchTelegramMessage(branchName, stats);
-        await sendTelegramMessage(token, chatId, text, getBranchSelectionKeyboardForPeriod(cachedBranches, period));
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, getBranchSelectionKeyboardForPeriod(cachedBranches, period), oldMsgId);
       }
       return;
     }
@@ -452,13 +606,13 @@ export async function handleTelegramUpdate(update: any, token: string) {
       if (branchId === 'all') {
         const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
         const text = formatAllBranchesSummaryTelegramMessage(stats);
-        await sendTelegramMessage(token, chatId, text, getPeriodInlineKeyboard());
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, getPeriodInlineKeyboard(), oldMsgId);
       } else {
         const branchObj = cachedBranches.find(b => b.id === branchId);
         const branchName = branchObj ? branchObj.name : (branchId === DEFAULT_BRANCH_ID ? 'Guliston 1-filial' : branchId);
         const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today', undefined, branchId);
         const text = formatSingleBranchTelegramMessage(branchName, stats);
-        await sendTelegramMessage(token, chatId, text, getBranchesInlineKeyboard(cachedBranches));
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, text, getBranchesInlineKeyboard(cachedBranches), oldMsgId);
       }
       return;
     }
@@ -492,22 +646,30 @@ export async function handleTelegramUpdate(update: any, token: string) {
       if (parsedYMD) {
         const stats = calculateCRMStats(cachedStudents, cachedBranches, 'custom', parsedYMD);
         const report = formatAllBranchesSummaryTelegramMessage(stats);
-        await sendTelegramMessage(token, chatId, report, getPeriodInlineKeyboard());
+        await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getPeriodInlineKeyboard());
         return;
       } else {
-        await sendTelegramMessage(
+        await sendOrReplaceBotMenuMessage(
           token,
           chatId,
-          `⚠️ Sana formati noto‘g‘ri kiritildi. Iltimos, <code>18.09.2026</code> formatida yozing.`
+          senderId,
+          `⚠️ Sana formati noto‘g‘ri kiritildi. Iltimos, <code>18.09.2026</code> formatida yozing.`,
+          {
+            inline_keyboard: [
+              [{ text: '❌ Bekor qilish', callback_data: 'period:today' }]
+            ]
+          }
         );
+        return;
       }
     }
 
     // Command: /start
     if (text === '/start') {
-      await sendTelegramMessage(
+      await sendOrReplaceBotMenuMessage(
         token, 
         chatId, 
+        senderId,
         `👋 <b>Assalomu alaykum, ${authorizedUser.name}!</b>\n\n` + formatWelcomeMessage(), 
         getMainMenuReplyKeyboard()
       );
@@ -516,9 +678,10 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     // Button: 📊 Statistika
     if (text === '📊 Statistika') {
-      await sendTelegramMessage(
+      await sendOrReplaceBotMenuMessage(
         token,
         chatId,
+        senderId,
         `📅 <b>Davrni tanlang:</b>\n\nQuyidagi tugmalardan birini tanlang:`,
         getPeriodInlineKeyboard()
       );
@@ -530,15 +693,16 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const todayYMD = getTashkentDateString();
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
       const report = formatTodayQuickReportMessage(stats, todayYMD);
-      await sendTelegramMessage(token, chatId, report, getMainMenuReplyKeyboard());
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getMainMenuReplyKeyboard());
       return;
     }
 
     // Button: 🏢 Filiallar
     if (text === '🏢 Filiallar') {
-      await sendTelegramMessage(
+      await sendOrReplaceBotMenuMessage(
         token,
         chatId,
+        senderId,
         `🏢 <b>Filialni tanlang:</b>\n\nQaysi filial bo‘yicha statistika kerak bo‘lsa, tegishli tugmani bosing:`,
         getBranchesInlineKeyboard(cachedBranches)
       );
@@ -549,7 +713,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
     if (text === '📈 Umumiy ko‘rsatkich') {
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'all');
       const report = formatFullStatsTelegramMessage(stats);
-      await sendTelegramMessage(token, chatId, report, getMainMenuReplyKeyboard());
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getMainMenuReplyKeyboard());
       return;
     }
 
@@ -557,7 +721,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
     if (text === '📋 Bugungi vazifalar' || text === '/reminders' || text === '📋 Eslatmalar') {
       const todayYMD = getTashkentDateString();
       const report = formatRemindersListMessage(cachedReminders, todayYMD);
-      await sendTelegramMessage(token, chatId, report, getMainMenuReplyKeyboard());
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getMainMenuReplyKeyboard());
       return;
     }
 
@@ -566,14 +730,15 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const todayYMD = getTashkentDateString();
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
       const report = `✅ <b>Ma'lumotlar yangilandi!</b>\n\n` + formatTodayQuickReportMessage(stats, todayYMD);
-      await sendTelegramMessage(token, chatId, report, getMainMenuReplyKeyboard());
+      await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getMainMenuReplyKeyboard());
       return;
     }
 
     // Fallback: Show Main Menu
-    await sendTelegramMessage(
+    await sendOrReplaceBotMenuMessage(
       token,
       chatId,
+      senderId,
       `Quyidagi menyu tugmalaridan birini tanlang:`,
       getMainMenuReplyKeyboard()
     );
@@ -994,10 +1159,50 @@ export function startScheduledJobs() {
 // REAL-TIME NEW STUDENT NOTIFICATION TO LEADERS
 // -------------------------------------------------------------
 async function broadcastNewStudentNotification(student: Student) {
+  const studentId = student.id || (student as any)._id;
+  if (!studentId) return;
+
+  // 1. Only run notifications in production environment when holding the leader lease
+  if (!shouldRunTelegramPolling()) {
+    console.log(`[TELEGRAM_ALERT] Skipping new student alert on non-polling environment for ${studentId}`);
+    return;
+  }
+
+  if (!isHoldingLease) {
+    console.log(`[TELEGRAM_ALERT] Standby replica skipping new student alert for ${studentId}`);
+    return;
+  }
+
   const activeToken = getEffectiveBotToken();
   if (!botConfig.isActive || !activeToken || botConfig.notifyOnNewStudent === false) {
     return;
   }
+
+  // 2. In-memory deduplication
+  if (sentAlertsInMemory.has(studentId)) {
+    console.log(`[TELEGRAM_ALERT] Alert already sent for student ${studentId} (in-memory deduplication)`);
+    return;
+  }
+  sentAlertsInMemory.add(studentId);
+
+  // 3. Firestore persistent deduplication lock
+  try {
+    const alertDocRef = doc(db, 'system_settings', `alert_${studentId}`);
+    const alertSnap = await getDoc(alertDocRef);
+    if (alertSnap.exists()) {
+      console.log(`[TELEGRAM_ALERT] Alert already exists in Firestore for student ${studentId}. Skipping.`);
+      return;
+    }
+    await setDoc(alertDocRef, {
+      studentId,
+      studentName: student.name || '',
+      sentAt: new Date().toISOString(),
+      sentByInstance: BOT_INSTANCE_ID
+    });
+  } catch (err: any) {
+    console.warn('[TELEGRAM_ALERT] Firestore alert lock warning:', err.message);
+  }
+
   const activeUsers = cachedTelegramUsers.filter(u => u.active && u.telegramId);
   if (activeUsers.length === 0) return;
 
@@ -1007,12 +1212,19 @@ async function broadcastNewStudentNotification(student: Student) {
   const alertText = formatNewStudentNotification(student, branchName);
 
   for (const user of activeUsers) {
-    sendTelegramMessage(
-      activeToken,
-      user.telegramId,
-      alertText,
-      getMainMenuReplyKeyboard()
-    ).catch(e => console.warn('[TELEGRAM_ALERT] Failed sending new student alert:', user.telegramId, e));
+    try {
+      const res = await sendTelegramMessage(
+        activeToken,
+        user.telegramId,
+        alertText,
+        getMainMenuReplyKeyboard()
+      );
+      if (res.ok && res.messageId) {
+        await setLastBotMessageId(user.telegramId, res.messageId);
+      }
+    } catch (e) {
+      console.warn('[TELEGRAM_ALERT] Failed sending new student alert to:', user.telegramId, e);
+    }
   }
 }
 
@@ -1043,7 +1255,13 @@ async function loadInitialDataFromFirestore() {
     // 2. Load users
     const usersSnap = await getDocs(collection(db, 'telegram_users'));
     const uList: TelegramUser[] = [];
-    usersSnap.forEach(d => uList.push(d.data() as TelegramUser));
+    usersSnap.forEach(d => {
+      const u = d.data() as TelegramUser;
+      uList.push(u);
+      if (u.lastBotMessageId && u.telegramId) {
+        userLastBotMessageId.set(String(u.telegramId).trim(), u.lastBotMessageId);
+      }
+    });
     cachedTelegramUsers = uList;
 
     // 3. Load branches
@@ -1090,21 +1308,30 @@ export function initializeBotSync() {
       const list: Student[] = [];
       const newAdditions: Student[] = [];
 
+      snap.docChanges().forEach((change) => {
+        if (change.type === 'added') {
+          const student = change.doc.data() as Student;
+          const studentId = student.id || change.doc.id;
+          if (isInitialStudentsLoaded && studentId && !knownStudentIds.has(studentId)) {
+            knownStudentIds.add(studentId);
+            newAdditions.push(student);
+          } else if (studentId) {
+            knownStudentIds.add(studentId);
+          }
+        }
+      });
+
       snap.forEach(d => {
         const student = d.data() as Student;
         list.push(student);
-        if (student.id && !knownStudentIds.has(student.id)) {
-          knownStudentIds.add(student.id);
-          if (isInitialStudentsLoaded) {
-            newAdditions.push(student);
-          }
-        }
+        if (student.id) knownStudentIds.add(student.id);
+        knownStudentIds.add(d.id);
       });
 
       cachedStudents = list;
       console.log(`[TELEGRAM_BOT] Real-time students synced: ${list.length} records`);
 
-      // Alert leaders about newly registered student
+      // Alert leaders about newly registered student (guaranteed exactly once)
       if (isInitialStudentsLoaded && newAdditions.length > 0) {
         newAdditions.forEach(st => {
           broadcastNewStudentNotification(st).catch(e => console.error('[TELEGRAM_BOT] New student alert error:', e));
@@ -1137,7 +1364,13 @@ export function initializeBotSync() {
     const usersCol = collection(db, 'telegram_users');
     onSnapshot(usersCol, async (snap) => {
       const list: TelegramUser[] = [];
-      snap.forEach(d => list.push(d.data() as TelegramUser));
+      snap.forEach(d => {
+        const u = d.data() as TelegramUser;
+        list.push(u);
+        if (u.lastBotMessageId && u.telegramId) {
+          userLastBotMessageId.set(String(u.telegramId).trim(), u.lastBotMessageId);
+        }
+      });
       cachedTelegramUsers = list;
       console.log(`[TELEGRAM_BOT] Real-time authorized users synced: ${list.length} users`);
     }, (err) => {

@@ -109,6 +109,7 @@ export interface TelegramUser {
   role: string;
   active: boolean;
   createdAt: string;
+  lastBotMessageId?: number;
 }
 
 export interface TelegramBotConfig {
