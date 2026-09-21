@@ -792,10 +792,8 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const text = `📊 <b>MAGISTR REGISTRATSIYA STATISTIKASI</b>\n\n📅 <b>Davrni tanlang:</b>\nStatistikani ko‘rish uchun kerakli davrni tanlang:`;
       const keyboard = getPeriodInlineKeyboard();
       if (oldMsgId) {
-        const editRes = await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
-        if (editRes.ok) return;
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
       }
-      await updateOrSendContentMessage(token, chatId, senderId, text, keyboard);
       return;
     }
 
@@ -811,10 +809,8 @@ export async function handleTelegramUpdate(update: any, token: string) {
           ]
         };
         if (oldMsgId) {
-          const editRes = await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
-          if (editRes.ok) return;
+          await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
         }
-        await updateOrSendContentMessage(token, chatId, senderId, text, keyboard);
         return;
       }
 
@@ -822,10 +818,8 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const text = `📊 <b>${periodTitle.toUpperCase()} STATISTIKA</b>\n\n🏢 <b>Filialni tanlang:</b>\nHisobotni ko‘rish uchun filialni yoki barcha filiallarni tanlang:`;
       const branchKeyboard = getBranchSelectionKeyboardForPeriod(cachedBranches, period);
       if (oldMsgId) {
-        const editRes = await editTelegramMessageText(token, chatId, oldMsgId, text, branchKeyboard);
-        if (editRes.ok) return;
+        await editTelegramMessageText(token, chatId, oldMsgId, text, branchKeyboard);
       }
-      await updateOrSendContentMessage(token, chatId, senderId, text, branchKeyboard);
       return;
     }
 
@@ -857,10 +851,8 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
       const keyboard = getBranchStatsResultKeyboard(period, branchId);
       if (oldMsgId) {
-        const editRes = await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
-        if (editRes.ok) return;
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
       }
-      await updateOrSendContentMessage(token, chatId, senderId, text, keyboard);
       return;
     }
 
@@ -869,10 +861,8 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const text = `📊 <b>MAGISTR REGISTRATSIYA CRM</b>\n\nQuyidagi menyu orqali barcha filiallar statistikasi, manbalar va kunlik hisobotlarni real-time ko‘rishingiz mumkin:`;
       const keyboard = getPeriodInlineKeyboard();
       if (oldMsgId) {
-        const editRes = await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
-        if (editRes.ok) return;
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
       }
-      await updateOrSendContentMessage(token, chatId, senderId, text, keyboard);
       return;
     }
 
@@ -886,10 +876,8 @@ export async function handleTelegramUpdate(update: any, token: string) {
         ]
       };
       if (oldMsgId) {
-        const editRes = await editTelegramMessageText(token, chatId, oldMsgId, report, keyboard);
-        if (editRes.ok) return;
+        await editTelegramMessageText(token, chatId, oldMsgId, report, keyboard);
       }
-      await updateOrSendContentMessage(token, chatId, senderId, report, keyboard);
       return;
     }
 
@@ -904,10 +892,8 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const keyboard = getSourceReportKeyboard(branchId, period);
 
       if (oldMsgId) {
-        const editRes = await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
-        if (editRes.ok) return;
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
       }
-      await updateOrSendContentMessage(token, chatId, senderId, text, keyboard);
       return;
     }
 
@@ -922,10 +908,8 @@ export async function handleTelegramUpdate(update: any, token: string) {
         ]
       };
       if (oldMsgId) {
-        const editRes = await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
-        if (editRes.ok) return;
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
       }
-      await updateOrSendContentMessage(token, chatId, senderId, text, keyboard);
       return;
     }
 
@@ -935,15 +919,13 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const text = `📌 <b>MANBA STATISTIKASI</b>\n\nQaysi filial bo‘yicha manbalarni ko‘rmoqchisiz?\nKerakli filialni yoki barcha filiallarni tanlang:`;
       const keyboard = getSourceBranchSelectionKeyboard(cachedBranches, period);
       if (oldMsgId) {
-        const editRes = await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
-        if (editRes.ok) return;
+        await editTelegramMessageText(token, chatId, oldMsgId, text, keyboard);
       }
-      await updateOrSendContentMessage(token, chatId, senderId, text, keyboard);
       return;
     }
   }
 
-  // 3. Handle Regular Messages
+  // 3. Handle Regular Messages (Reply Keyboard button clicks or text commands)
   if (message && message.text) {
     const text = message.text.trim();
 
@@ -951,7 +933,6 @@ export async function handleTelegramUpdate(update: any, token: string) {
     const state = userStates.get(senderId);
     if (state?.waitingForCustomDate) {
       userStates.delete(senderId);
-      // Try to parse user date input (support 18.09.2026 or 2026-09-18)
       let parsedYMD = '';
       if (text.includes('.')) {
         const parts = text.split('.');
@@ -971,13 +952,12 @@ export async function handleTelegramUpdate(update: any, token: string) {
       if (parsedYMD) {
         const stats = calculateCRMStats(cachedStudents, cachedBranches, 'custom', parsedYMD);
         const report = formatAllBranchesSummaryTelegramMessage(stats);
-        await updateOrSendContentMessage(token, chatId, senderId, report, getBranchStatsResultKeyboard('custom', 'all'));
+        await sendTelegramMessage(token, chatId, report, getBranchStatsResultKeyboard('custom', 'all'));
         return;
       } else {
-        await updateOrSendContentMessage(
+        await sendTelegramMessage(
           token,
           chatId,
-          senderId,
           `⚠️ Sana formati noto‘g‘ri kiritildi. Iltimos, <code>18.09.2026</code> formatida yozing.`,
           {
             inline_keyboard: [
@@ -1014,13 +994,12 @@ export async function handleTelegramUpdate(update: any, token: string) {
         const sourcesResult = calculateCRMSources(cachedStudents, cachedBranches, 'custom', parsedYMD, branchId);
         const report = formatSourcesTelegramMessage(sourcesResult);
         const keyboard = getSourceReportKeyboard(branchId, 'custom');
-        await updateOrSendContentMessage(token, chatId, senderId, report, keyboard);
+        await sendTelegramMessage(token, chatId, report, keyboard);
         return;
       } else {
-        await updateOrSendContentMessage(
+        await sendTelegramMessage(
           token,
           chatId,
-          senderId,
           `⚠️ Sana formati noto‘g‘ri kiritildi. Iltimos, <code>18.09.2026</code> formatida yozing.`,
           {
             inline_keyboard: [
@@ -1034,34 +1013,13 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     // Command: /start
     if (text === '/start') {
-      // 1. Delete previous content message if any so we start clean
-      const oldContentId = getContentMessageId(chatId) || getContentMessageId(senderId);
-      if (oldContentId) {
-        try { await deleteTelegramMessage(token, chatId, oldContentId); } catch (e) {}
-      }
-
-      // 2. Delete previous anchor message if any so we re-send the reply keyboard freshly
-      const oldAnchorId = getMenuAnchorMessageId(chatId) || getMenuAnchorMessageId(senderId);
-      if (oldAnchorId) {
-        try { await deleteTelegramMessage(token, chatId, oldAnchorId); } catch (e) {}
-      }
-
-      // 3. Send welcome message with the persistent Reply Keyboard (ReplyKeyboardMarkup)
       const welcomeText = `👋 <b>Assalomu alaykum, ${authorizedUser.name}!</b>\n\n` + formatWelcomeMessage();
-      const anchorRes = await sendTelegramMessage(token, chatId, welcomeText, getMainMenuReplyKeyboard());
-      if (anchorRes.ok && anchorRes.messageId) {
-        await setMenuAnchorMessageId(chatId, anchorRes.messageId);
-        await setMenuAnchorMessageId(senderId, anchorRes.messageId);
-      }
-
-      // 4. Send initial interactive content message with inline buttons (InlineKeyboardMarkup)
+      // Ensure persistent Reply Keyboard is displayed
+      await sendTelegramMessage(token, chatId, welcomeText, getMainMenuReplyKeyboard());
+      // Send interactive initial panel
       const textMsg = `📊 <b>MAGISTR STATISTIKA PANELI</b>\n\nQuyidagi bo‘limlardan birini tanlang yoki davr bo‘yicha ko‘ring:`;
       const keyboard = getPeriodInlineKeyboard();
-      const contentRes = await sendTelegramMessage(token, chatId, textMsg, keyboard);
-      if (contentRes.ok && contentRes.messageId) {
-        await setContentMessageId(chatId, contentRes.messageId);
-        await setContentMessageId(senderId, contentRes.messageId);
-      }
+      await sendTelegramMessage(token, chatId, textMsg, keyboard);
       return;
     }
 
@@ -1069,7 +1027,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
     if (text === '📊 Statistika' || text === '/stat' || text === 'statistika') {
       const textMsg = `📅 <b>Davrni tanlang:</b>\n\nQuyidagi tugmalardan birini tanlang:`;
       const keyboard = getPeriodInlineKeyboard();
-      await updateOrSendContentMessage(token, chatId, senderId, textMsg, keyboard);
+      await sendTelegramMessage(token, chatId, textMsg, keyboard);
       return;
     }
 
@@ -1077,7 +1035,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
     if (text === '📌 Manba' || text === '/manba' || text === 'manba' || text.toLowerCase() === 'manba') {
       const textMsg = `📌 <b>MANBA STATISTIKASI</b>\n\nQaysi filial bo‘yicha manbalarni ko‘rmoqchisiz?\nKerakli filialni yoki barcha filiallarni tanlang:`;
       const keyboard = getSourceBranchSelectionKeyboard(cachedBranches, 'all');
-      await updateOrSendContentMessage(token, chatId, senderId, textMsg, keyboard);
+      await sendTelegramMessage(token, chatId, textMsg, keyboard);
       return;
     }
 
@@ -1087,7 +1045,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
       const report = formatTodayQuickReportMessage(stats, todayYMD);
       const keyboard = getBranchStatsResultKeyboard('today', 'all');
-      await updateOrSendContentMessage(token, chatId, senderId, report, keyboard);
+      await sendTelegramMessage(token, chatId, report, keyboard);
       return;
     }
 
@@ -1095,7 +1053,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
     if (text === '🏢 Filiallar' || text === '/branches') {
       const textMsg = `🏢 <b>Filialni tanlang:</b>\n\nQaysi filial bo‘yicha statistika kerak bo‘lsa, tegishli tugmani bosing:`;
       const keyboard = getBranchSelectionKeyboardForPeriod(cachedBranches, 'today');
-      await updateOrSendContentMessage(token, chatId, senderId, textMsg, keyboard);
+      await sendTelegramMessage(token, chatId, textMsg, keyboard);
       return;
     }
 
@@ -1104,7 +1062,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'all');
       const report = formatAllBranchesSummaryTelegramMessage(stats);
       const keyboard = getBranchStatsResultKeyboard('all', 'all');
-      await updateOrSendContentMessage(token, chatId, senderId, report, keyboard);
+      await sendTelegramMessage(token, chatId, report, keyboard);
       return;
     }
 
@@ -1112,7 +1070,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
     if (text === '📋 Bugungi vazifalar' || text === '/reminders' || text === '📋 Eslatmalar') {
       const todayYMD = getTashkentDateString();
       const report = formatRemindersListMessage(cachedReminders, todayYMD);
-      await updateOrSendContentMessage(token, chatId, senderId, report, {
+      await sendTelegramMessage(token, chatId, report, {
         inline_keyboard: [
           [{ text: '🔄 Yangilash', callback_data: 'nav:reminders' }]
         ]
@@ -1126,13 +1084,13 @@ export async function handleTelegramUpdate(update: any, token: string) {
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
       const report = `✅ <b>Ma'lumotlar yangilandi!</b>\n\n` + formatTodayQuickReportMessage(stats, todayYMD);
       const keyboard = getBranchStatsResultKeyboard('today', 'all');
-      await updateOrSendContentMessage(token, chatId, senderId, report, keyboard);
+      await sendTelegramMessage(token, chatId, report, keyboard);
       return;
     }
 
-    // Fallback: Ensure keyboard and update content message
-    const fallbackText = `Quyidagi doimiy menyu orqali barcha filiallar statistikasi, manbalar va hisobotlarni real-time ko‘rishingiz mumkin:`;
-    await updateOrSendContentMessage(token, chatId, senderId, fallbackText, getPeriodInlineKeyboard());
+    // Fallback: Send a new message
+    const fallbackText = `Quyidagi menyu orqali barcha filiallar statistikasi, manbalar va hisobotlarni real-time ko‘rishingiz mumkin:`;
+    await sendTelegramMessage(token, chatId, fallbackText, getPeriodInlineKeyboard());
   }
 }
 
