@@ -417,18 +417,69 @@ export interface CRMSourcesResult {
   branches: { branchId: string; branchName: string; totalStudents: number }[];
 }
 
+export const CANONICAL_SOURCES = [
+  'Telegram',
+  'Instagram',
+  'Do‘sti tavsiya qilgan',
+  'O‘qituvchini eshitib kelgan',
+  'MAGISTRni o‘zi bilardi',
+  'Boshqa'
+] as const;
+
+export function normalizeLeadSource(rawSource?: string): string {
+  if (!rawSource) return 'Boshqa';
+  const trimmed = rawSource.trim();
+  if (!trimmed) return 'Boshqa';
+
+  // 1. Check if it starts with "boshqa" or contains "boshqa:" (case-insensitive)
+  // Consolidates: "Boshqa", "Boshqa: eski o‘quvchi", "Boshqa: qidirib kelgan", "Boshqa: Nasiba", "Boshqa: banner", "Boshqa: do‘stlaridan eshitib kelgan", etc.
+  if (/^boshqa\b/i.test(trimmed) || /^boshqa:/i.test(trimmed) || trimmed.toLowerCase().startsWith('boshqa')) {
+    return 'Boshqa';
+  }
+
+  const s = trimmed.toLowerCase();
+
+  // 2. Telegram
+  if (s.includes('telegram')) return 'Telegram';
+
+  // 3. Instagram
+  if (s.includes('instagram')) return 'Instagram';
+
+  // 4. Do‘sti tavsiya qilgan
+  if (s.includes('do‘st') || s.includes("do'st") || s.includes('do`st') || s.includes('dost') || s.includes('tavsiya')) {
+    return 'Do‘sti tavsiya qilgan';
+  }
+
+  // 5. O‘qituvchini eshitib kelgan
+  if (s.includes('o‘qituvchi') || s.includes("o'qituvchi") || s.includes('o`qituvchi') || s.includes('ustoz') || s.includes('eshitib')) {
+    return 'O‘qituvchini eshitib kelgan';
+  }
+
+  // 6. MAGISTRni o‘zi bilardi
+  if (s.includes('magistr') || s.includes('o‘zi bilardi') || s.includes("o'zi bilardi") || s.includes('o`zi bilardi')) {
+    return 'MAGISTRni o‘zi bilardi';
+  }
+
+  // Standard external social platforms
+  if (s.includes('facebook')) return 'Facebook';
+  if (s.includes('tiktok')) return 'TikTok';
+  if (s.includes('youtube')) return 'YouTube';
+
+  // Any other custom notes entered in the text box belong under "Boshqa"
+  return 'Boshqa';
+}
+
 export function getSourceEmoji(sourceName: string): string {
   const s = (sourceName || '').trim().toLowerCase();
   if (s.includes('telegram')) return '📱';
   if (s.includes('instagram')) return '📸';
-  if (s.includes('do‘st') || s.includes("do'st") || s.includes('dost') || s.includes('tavsiya')) return '👥';
+  if (s.includes('do‘st') || s.includes("do'st") || s.includes('tavsiya')) return '👥';
   if (s.includes('o‘qituvchi') || s.includes("o'qituvchi") || s.includes('ustoz')) return '👨‍🏫';
-  if (s.includes('magistr') || s.includes('o‘zi bilardi') || s.includes("o'zi bilardi") || s.includes('o‘zi') || s.includes("o'zi")) return '🏫';
+  if (s.includes('magistr')) return '🏫';
+  if (s.includes('boshqa')) return '📝';
   if (s.includes('facebook')) return '🌐';
   if (s.includes('tiktok')) return '🎵';
   if (s.includes('youtube')) return '🎥';
-  if (s.includes('banner') || s.includes('reklama') || s.includes('flaer') || s.includes('tashqi')) return '🪧';
-  if (s.includes('boshqa')) return '📝';
 
   // Check if string already starts with an emoji
   const match = (sourceName || '').trim().match(/^(\p{Emoji_Presentation}|\p{Extended_Pictographic})/u);
@@ -442,24 +493,32 @@ export function computeSourcesBreakdown(studentList: Student[]): SourceItemStat[
   const countMap = new Map<string, number>();
 
   studentList.forEach(s => {
-    const raw = (s.source || '').trim();
-    const sourceName = raw || 'Boshqa';
-    countMap.set(sourceName, (countMap.get(sourceName) || 0) + 1);
+    const canonical = normalizeLeadSource(s.source);
+    countMap.set(canonical, (countMap.get(canonical) || 0) + 1);
   });
 
   const result: SourceItemStat[] = [];
   countMap.forEach((count, sourceName) => {
-    const percentage = total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0.0;
-    result.push({
-      sourceName,
-      emoji: getSourceEmoji(sourceName),
-      count,
-      percentage
-    });
+    if (count > 0) {
+      const percentage = total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0.0;
+      result.push({
+        sourceName,
+        emoji: getSourceEmoji(sourceName),
+        count,
+        percentage
+      });
+    }
   });
 
-  // Sort: highest count first
-  result.sort((a, b) => b.count - a.count);
+  // Sort: highest count first. If equal, respect canonical order
+  result.sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    const indexA = CANONICAL_SOURCES.indexOf(a.sourceName as any);
+    const indexB = CANONICAL_SOURCES.indexOf(b.sourceName as any);
+    if (indexA !== -1 && indexB !== -1) return indexA - indexB;
+    return a.sourceName.localeCompare(b.sourceName);
+  });
+
   return result;
 }
 

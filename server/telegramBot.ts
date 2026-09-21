@@ -332,11 +332,14 @@ export async function editTelegramMessageText(
 
   const res = await callTelegramApi('editMessageText', token, payload);
   if (res && res.ok && res.result) {
-    return { ok: true, messageId: res.result.message_id };
+    const newMsgId = res.result.message_id;
+    await setLastBotMessageId(chatId, newMsgId);
+    return { ok: true, messageId: newMsgId };
   }
 
   // If message text was not modified, it's considered successful
   if (res && res.description && res.description.toLowerCase().includes('message is not modified')) {
+    await setLastBotMessageId(chatId, messageId);
     return { ok: true, messageId };
   }
 
@@ -368,7 +371,19 @@ export async function deleteTelegramMessage(
 }
 
 export function getLastBotMessageId(userIdOrChatId: string | number): number | undefined {
-  return userLastBotMessageId.get(String(userIdOrChatId).trim());
+  const key = String(userIdOrChatId).trim();
+  const mem = userLastBotMessageId.get(key);
+  if (mem) return mem;
+
+  // Fallback to cachedTelegramUsers
+  const user = cachedTelegramUsers.find(
+    u => String(u.telegramId).trim() === key || u.id === key
+  );
+  if (user?.lastBotMessageId) {
+    userLastBotMessageId.set(key, user.lastBotMessageId);
+    return user.lastBotMessageId;
+  }
+  return undefined;
 }
 
 export async function setLastBotMessageId(
@@ -555,9 +570,9 @@ export function getSourceBranchSelectionKeyboard(branches: Branch[], period: str
     { text: '🌐 Barcha filiallar', callback_data: `src_br:all:${period}` }
   ]);
 
-  // ⬅️ Asosiy menyu
+  // ⬅️ Orqaga (Asosiy menyu)
   keyboard.push([
-    { text: '⬅️ Asosiy menyu', callback_data: 'nav:main' }
+    { text: '⬅️ Orqaga', callback_data: 'nav:main' }
   ]);
 
   return { inline_keyboard: keyboard };
@@ -579,6 +594,9 @@ export function getSourceReportKeyboard(branchId: string, currentPeriod: string)
       [
         { text: '⬅️ Orqaga', callback_data: `src_back:${currentPeriod}` },
         { text: '🔄 Yangilash', callback_data: `src_br:${branchId}:${currentPeriod}` }
+      ],
+      [
+        { text: '🏠 Asosiy menyu', callback_data: 'nav:main' }
       ]
     ]
   };
@@ -921,6 +939,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     // Button: 📊 Statistika
     if (text === '📊 Statistika' || text === '/stat' || text === 'statistika') {
+      try { if (message.message_id) await deleteTelegramMessage(token, chatId, message.message_id); } catch (e) {}
       const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
       const textMsg = `📅 <b>Davrni tanlang:</b>\n\nQuyidagi tugmalardan birini tanlang:`;
       const keyboard = getPeriodInlineKeyboard();
@@ -934,6 +953,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     // Button: 📌 Manba
     if (text === '📌 Manba' || text === '/manba' || text === 'manba' || text.toLowerCase() === 'manba') {
+      try { if (message.message_id) await deleteTelegramMessage(token, chatId, message.message_id); } catch (e) {}
       const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
       const textMsg = `📌 <b>MANBA STATISTIKASI</b>\n\nQaysi filial bo‘yicha manbalarni ko‘rmoqchisiz?\nKerakli filialni yoki barcha filiallarni tanlang:`;
       const keyboard = getSourceBranchSelectionKeyboard(cachedBranches, 'all');
@@ -947,6 +967,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     // Button: 📅 Kunlik hisobot
     if (text === '📅 Kunlik hisobot' || text === '📅 Bugungi hisobot' || text === '/today') {
+      try { if (message.message_id) await deleteTelegramMessage(token, chatId, message.message_id); } catch (e) {}
       const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
       const todayYMD = getTashkentDateString();
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
@@ -962,6 +983,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     // Button: 🏢 Filiallar
     if (text === '🏢 Filiallar' || text === '/branches') {
+      try { if (message.message_id) await deleteTelegramMessage(token, chatId, message.message_id); } catch (e) {}
       const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
       const textMsg = `🏢 <b>Filialni tanlang:</b>\n\nQaysi filial bo‘yicha statistika kerak bo‘lsa, tegishli tugmani bosing:`;
       const keyboard = getBranchSelectionKeyboardForPeriod(cachedBranches, 'today');
@@ -975,6 +997,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     // Button: 📈 Umumiy ko‘rsatkich
     if (text === '📈 Umumiy ko‘rsatkich' || text === '/overall') {
+      try { if (message.message_id) await deleteTelegramMessage(token, chatId, message.message_id); } catch (e) {}
       const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'all');
       const report = formatAllBranchesSummaryTelegramMessage(stats);
@@ -989,6 +1012,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     // Button: 📋 Bugungi vazifalar / Command: /reminders
     if (text === '📋 Bugungi vazifalar' || text === '/reminders' || text === '📋 Eslatmalar') {
+      try { if (message.message_id) await deleteTelegramMessage(token, chatId, message.message_id); } catch (e) {}
       const todayYMD = getTashkentDateString();
       const report = formatRemindersListMessage(cachedReminders, todayYMD);
       await sendOrReplaceBotMenuMessage(token, chatId, senderId, report, getMainMenuReplyKeyboard());
@@ -997,6 +1021,7 @@ export async function handleTelegramUpdate(update: any, token: string) {
 
     // Button: 🔄 Yangilash
     if (text === '🔄 Yangilash' || text === '/refresh') {
+      try { if (message.message_id) await deleteTelegramMessage(token, chatId, message.message_id); } catch (e) {}
       const lastMsgId = getLastBotMessageId(chatId) || getLastBotMessageId(senderId);
       const todayYMD = getTashkentDateString();
       const stats = calculateCRMStats(cachedStudents, cachedBranches, 'today');
