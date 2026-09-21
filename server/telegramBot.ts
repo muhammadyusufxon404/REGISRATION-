@@ -44,17 +44,140 @@ let isInitialStudentsLoaded = false;
 // Telegram Bot Polling & Watchdog State
 let isPollingActive = false;
 let pollingAbortController: AbortController | null = null;
+let currentPollingEpoch = 0;
+let isGetUpdatesInFlight = false;
 let lastUpdateId = 0;
 let lastPollHeartbeat = Date.now();
 let watchdogInterval: NodeJS.Timeout | null = null;
 let scheduledJobsInterval: NodeJS.Timeout | null = null;
+let restartDebounceTimer: NodeJS.Timeout | null = null;
 let userStates = new Map<string, { waitingForCustomDate?: boolean; selectedPeriod?: PeriodType }>();
 
+// Unique identifier for this process/replica to coordinate leader polling in Railway
+export const BOT_INSTANCE_ID = process.env.RAILWAY_REPLICA_ID || 
+  process.env.RAILWAY_DEPLOYMENT_ID || 
+  process.env.HOSTNAME || 
+  `inst_${process.pid}_${Math.random().toString(36).substring(2, 8)}`;
+
+let isHoldingLease = false;
+
+// Resolve effective Telegram Bot Token:
+// 1. Super Admin configured token from CRM / Firestore settings
+// 2. Fallback to Railway Environment Variables (BOT_TOKEN or TELEGRAM_BOT_TOKEN)
+export function getEffectiveBotToken(): string {
+  if (botConfig.botToken && botConfig.botToken.trim().length > 5) {
+    return botConfig.botToken.trim();
+  }
+  const envToken = (process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  return envToken;
+}
+
+// Sleep helper with AbortSignal to wake up immediately on shutdown/restart
+function sleepWithSignal(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve) => {
+    if (!signal || signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// Distributed lease in Firestore to ensure only ONE instance/replica polls in Railway
+async function tryAcquireOrRenewLease(): Promise<boolean> {
+  try {
+    const leaseRef = doc(db, 'system_settings', 'telegram_bot_lease');
+    const snap = await getDoc(leaseRef);
+    const now = Date.now();
+    const LEASE_DURATION_MS = 30000;
+
+    if (snap.exists()) {
+      const data = snap.data();
+      const leaseExpiresAt = Number(data.leaseExpiresAt || 0);
+      const isExpired = leaseExpiresAt < now;
+      const isCurrentHolder = data.holderId === BOT_INSTANCE_ID;
+
+      if (!isCurrentHolder && !isExpired) {
+        // Another replica/instance currently holds the active lease
+        if (isHoldingLease) {
+          console.log(`[TELEGRAM_BOT] Relinquishing polling lease to leader ${data.holderId}`);
+          isHoldingLease = false;
+        }
+        return false;
+      }
+    }
+
+    await setDoc(leaseRef, {
+      holderId: BOT_INSTANCE_ID,
+      renewedAt: now,
+      leaseExpiresAt: now + LEASE_DURATION_MS,
+      instanceInfo: {
+        pid: process.pid,
+        railwayReplica: process.env.RAILWAY_REPLICA_ID || null,
+        hostname: process.env.HOSTNAME || null
+      }
+    }, { merge: true });
+
+    if (!isHoldingLease) {
+      console.log(`[TELEGRAM_BOT] Instance [${BOT_INSTANCE_ID}] acquired single polling leader lease.`);
+      isHoldingLease = true;
+    }
+    return true;
+  } catch (err: any) {
+    // If Firestore is temporarily unreachable, allow local instance to proceed safely
+    return true;
+  }
+}
+
+async function releaseLease(): Promise<void> {
+  if (!isHoldingLease) return;
+  try {
+    const leaseRef = doc(db, 'system_settings', 'telegram_bot_lease');
+    const snap = await getDoc(leaseRef);
+    if (snap.exists() && snap.data()?.holderId === BOT_INSTANCE_ID) {
+      await deleteDoc(leaseRef);
+      console.log(`[TELEGRAM_BOT] Instance [${BOT_INSTANCE_ID}] released polling lease.`);
+    }
+  } catch (e) {
+    // Suppress release error during shutdown
+  } finally {
+    isHoldingLease = false;
+  }
+}
+
 // Telegram API helpers with AbortSignal timeout to prevent hangs
-async function callTelegramApi(method: string, token: string, body?: any, timeoutMs = 35000): Promise<any> {
-  const url = `https://api.telegram.org/bot${token}/${method}`;
+async function callTelegramApi(
+  method: string, 
+  token: string, 
+  body?: any, 
+  timeoutMs = 35000, 
+  externalSignal?: AbortSignal | null
+): Promise<any> {
+  const cleanToken = token ? token.trim() : '';
+  if (!cleanToken) {
+    return { ok: false, error_code: 401, description: 'No bot token provided' };
+  }
+  const url = `https://api.telegram.org/bot${cleanToken}/${method}`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timeoutId);
+      return { ok: false, error_code: 499, description: 'Request aborted' };
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -67,10 +190,14 @@ async function callTelegramApi(method: string, token: string, body?: any, timeou
     return data;
   } catch (err: any) {
     clearTimeout(timeoutId);
-    if (err.name === 'AbortError') {
-      return { ok: false, description: `Request timed out (${timeoutMs}ms)` };
+    if (err.name === 'AbortError' || controller.signal.aborted) {
+      return { ok: false, error_code: 499, description: `Request aborted or timed out (${timeoutMs}ms)` };
     }
     return { ok: false, description: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -403,58 +530,100 @@ export async function handleTelegramUpdate(update: any, token: string) {
 }
 
 // -------------------------------------------------------------
-// 24/7 RESILIENT LONG POLLING LOOP WITH TIMEOUT & WATCHDOG
+// 24/7 SINGLE-INSTANCE LONG POLLING LOOP WITH DISTRIBUTED LEASE
 // -------------------------------------------------------------
 async function runPollingLoop() {
-  if (isPollingActive) return;
-  if (!botConfig.isActive || !botConfig.botToken) {
+  const token = getEffectiveBotToken();
+  if (!token) {
     botConfig.pollingStatus = 'idle';
     return;
   }
 
+  // Prevent multiple concurrent loops in the same Node.js process
+  if (isPollingActive) {
+    return;
+  }
+
+  // Monotonic epoch counter to supersede and invalidate any prior loop immediately
+  const epoch = ++currentPollingEpoch;
   isPollingActive = true;
-  botConfig.pollingStatus = 'running';
   pollingAbortController = new AbortController();
   lastPollHeartbeat = Date.now();
   botConfig.lastHeartbeatAt = new Date().toISOString();
+  botConfig.pollingStatus = 'running';
 
-  console.log(`[TELEGRAM_BOT] 24/7 Polling started for token: ...${botConfig.botToken.slice(-6)}`);
+  console.log(`[TELEGRAM_BOT] [Instance: ${BOT_INSTANCE_ID}] Starting single 24/7 polling loop (epoch #${epoch}) for token: ...${token.slice(-6)}`);
 
-  // Delete any lingering webhook cleanly so getUpdates functions reliably
+  // Delete any lingering webhook cleanly once so getUpdates functions reliably
   try {
-    await callTelegramApi('deleteWebhook', botConfig.botToken, { drop_pending_updates: false }, 10000);
+    await callTelegramApi('deleteWebhook', token, { drop_pending_updates: false }, 10000, pollingAbortController.signal);
   } catch (e) {
-    console.warn('[TELEGRAM_BOT] deleteWebhook warning:', e);
+    // Non-fatal
   }
 
   let consecutiveErrors = 0;
+  let consecutive409Errors = 0;
+  let lastLeaseRenewal = 0;
 
-  while (isPollingActive) {
-    if (!botConfig.isActive || !botConfig.botToken) {
+  while (isPollingActive && epoch === currentPollingEpoch) {
+    const activeToken = getEffectiveBotToken();
+    if (!botConfig.isActive || !activeToken) {
       break;
     }
 
     try {
+      // 1. Lease / Leader check every 10 seconds to coordinate across Railway replicas/processes
+      const now = Date.now();
+      if (now - lastLeaseRenewal > 10000) {
+        const hasLease = await tryAcquireOrRenewLease();
+        if (!hasLease) {
+          botConfig.pollingStatus = 'standby';
+          // Another instance is holding the lease (e.g. during Railway rolling deploy or multi-instance)
+          await sleepWithSignal(6000, pollingAbortController.signal);
+          continue;
+        }
+        lastLeaseRenewal = Date.now();
+      }
+
+      // 2. Prevent parallel getUpdates requests
+      if (isGetUpdatesInFlight) {
+        await sleepWithSignal(1000, pollingAbortController.signal);
+        continue;
+      }
+
       lastPollHeartbeat = Date.now();
       botConfig.lastHeartbeatAt = new Date().toISOString();
+      isGetUpdatesInFlight = true;
 
-      const res = await callTelegramApi('getUpdates', botConfig.botToken, {
-        offset: lastUpdateId + 1,
-        timeout: 15,
-        limit: 50,
-      }, 25000);
+      let res: any = null;
+      try {
+        res = await callTelegramApi('getUpdates', activeToken, {
+          offset: lastUpdateId + 1,
+          timeout: 15,
+          limit: 50,
+        }, 25000, pollingAbortController.signal);
+      } finally {
+        isGetUpdatesInFlight = false;
+      }
+
+      // If epoch changed while waiting for getUpdates, exit this loop immediately
+      if (epoch !== currentPollingEpoch || !isPollingActive) {
+        break;
+      }
 
       lastPollHeartbeat = Date.now();
       botConfig.lastHeartbeatAt = new Date().toISOString();
 
       if (res && res.ok && Array.isArray(res.result)) {
         consecutiveErrors = 0;
+        consecutive409Errors = 0;
         botConfig.pollingStatus = 'running';
 
         for (const update of res.result) {
+          if (epoch !== currentPollingEpoch || !isPollingActive) break;
           lastUpdateId = Math.max(lastUpdateId, update.update_id);
           try {
-            await handleTelegramUpdate(update, botConfig.botToken);
+            await handleTelegramUpdate(update, activeToken);
           } catch (updateErr) {
             console.error('[TELEGRAM_BOT] Error handling update:', updateErr);
           }
@@ -462,53 +631,96 @@ async function runPollingLoop() {
       } else if (res && !res.ok) {
         consecutiveErrors++;
         const desc = String(res.description || '');
-        console.warn(`[TELEGRAM_BOT] getUpdates non-ok (${res.error_code || '?'}) ${desc}`);
 
         if (res.error_code === 409 || desc.includes('Conflict')) {
-          // Another polling or lingering session - wait cleanly
-          await new Promise(r => setTimeout(r, 4000));
+          consecutive409Errors++;
+          // Exponential backoff: 6s, 12s, 18s, up to 30s to allow older replica/process to shut down cleanly
+          const backoffMs = Math.min(30000, 6000 * Math.min(consecutive409Errors, 5));
+          console.warn(`[TELEGRAM_BOT] 409 Conflict: Another bot instance or lingering connection is active. Backing off for ${Math.round(backoffMs/1000)}s (attempt #${consecutive409Errors})...`);
+          botConfig.pollingStatus = 'conflict_backoff';
+
+          // If 409s persist, try clearing webhook in case a dangling webhook was registered
+          if (consecutive409Errors === 2 || consecutive409Errors === 4) {
+            try {
+              await callTelegramApi('deleteWebhook', activeToken, { drop_pending_updates: false }, 10000, pollingAbortController.signal);
+            } catch {}
+          }
+
+          await sleepWithSignal(backoffMs, pollingAbortController.signal);
+          continue;
         } else if (res.error_code === 401 || desc.includes('Unauthorized')) {
-          console.error('[TELEGRAM_BOT] 401 Token invalid. Pausing 30s');
+          console.error('[TELEGRAM_BOT] 401 Token invalid. Pausing for 30s');
           botConfig.pollingStatus = 'error';
-          await new Promise(r => setTimeout(r, 30000));
+          await sleepWithSignal(30000, pollingAbortController.signal);
+        } else if (res.error_code === 499 || desc.includes('aborted')) {
+          // Normal abort during shutdown or restart
+          break;
         } else {
           const delay = Math.min(10000, 2000 * consecutiveErrors);
-          await new Promise(r => setTimeout(r, delay));
+          await sleepWithSignal(delay, pollingAbortController.signal);
         }
       }
     } catch (err: any) {
       consecutiveErrors++;
-      if (err.name !== 'AbortError') {
+      if (err.name !== 'AbortError' && !String(err.message).includes('aborted')) {
         console.error('[TELEGRAM_BOT] Polling iteration error:', err.message || err);
       }
       const delay = Math.min(10000, 2000 * consecutiveErrors);
-      await new Promise(r => setTimeout(r, delay));
+      await sleepWithSignal(delay, pollingAbortController.signal);
     }
   }
 
-  isPollingActive = false;
-  if (!botConfig.isActive) {
+  // Loop cleanup
+  if (epoch === currentPollingEpoch) {
+    isPollingActive = false;
     botConfig.pollingStatus = 'idle';
+    await releaseLease();
+    console.log(`[TELEGRAM_BOT] [Instance: ${BOT_INSTANCE_ID}] Polling loop (epoch #${epoch}) stopped cleanly.`);
   }
-  console.log('[TELEGRAM_BOT] Polling stopped.');
 }
 
-export function stopBotPolling() {
+// Clean asynchronous stop that aborts in-flight request and releases distributed lease
+export async function stopBotPollingAsync(): Promise<void> {
+  currentPollingEpoch++; // Instantly invalidates any running loop
+  isPollingActive = false;
   if (pollingAbortController) {
     pollingAbortController.abort();
     pollingAbortController = null;
   }
-  isPollingActive = false;
   botConfig.pollingStatus = 'idle';
+
+  await releaseLease();
+
+  // Wait briefly for in-flight getUpdates to exit
+  let waitTicks = 0;
+  while (isGetUpdatesInFlight && waitTicks < 20) {
+    await new Promise(r => setTimeout(r, 100));
+    waitTicks++;
+  }
 }
 
+export function stopBotPolling() {
+  stopBotPollingAsync().catch(e => console.error('[TELEGRAM_BOT] Error in stopBotPolling:', e));
+}
+
+// Debounced restart to avoid race conditions when multiple events occur in quick succession
 export function restartBotPolling() {
-  stopBotPolling();
-  if (botConfig.isActive && botConfig.botToken) {
-    setTimeout(() => {
-      runPollingLoop().catch(e => console.error('[TELEGRAM_BOT] Polling loop start error:', e));
-    }, 500);
+  if (restartDebounceTimer) {
+    clearTimeout(restartDebounceTimer);
   }
+  restartDebounceTimer = setTimeout(async () => {
+    restartDebounceTimer = null;
+    await stopBotPollingAsync();
+    const token = getEffectiveBotToken();
+    if (botConfig.isActive && token) {
+      runPollingLoop().catch(e => console.error('[TELEGRAM_BOT] Polling loop start error:', e));
+    }
+  }, 350);
+}
+
+// Unified export for bot lifecycle start
+export function startTelegramBot() {
+  restartBotPolling();
 }
 
 // -------------------------------------------------------------
@@ -520,16 +732,17 @@ export function startWatchdog() {
 
   watchdogInterval = setInterval(() => {
     try {
-      if (botConfig.isActive && botConfig.botToken) {
+      const token = getEffectiveBotToken();
+      if (botConfig.isActive && token) {
         const now = Date.now();
         // If not polling, start it
         if (!isPollingActive) {
-          console.log('[TELEGRAM_WATCHDOG] Bot is active but polling is inactive. Starting polling...');
+          console.log('[TELEGRAM_WATCHDOG] Bot is active but polling is inactive. Starting single polling loop...');
           runPollingLoop().catch(e => console.error('[TELEGRAM_WATCHDOG] Start error:', e));
         } 
-        // If polling appears hung (no heartbeat for > 70 seconds)
-        else if (now - lastPollHeartbeat > 70000) {
-          console.warn('[TELEGRAM_WATCHDOG] Polling loop appears hung (>70s). Force-restarting...');
+        // If polling appears hung (> 90 seconds without heartbeat)
+        else if (now - lastPollHeartbeat > 90000 && !isGetUpdatesInFlight) {
+          console.warn('[TELEGRAM_WATCHDOG] Polling loop appears hung (>90s). Restarting cleanly...');
           restartBotPolling();
         }
       } else {
@@ -550,7 +763,8 @@ export function startWatchdog() {
 // -------------------------------------------------------------
 export async function trigger2359DailyReportExecution(targetYMD: string): Promise<number> {
   const activeUsers = cachedTelegramUsers.filter(u => u.active && u.telegramId);
-  if (activeUsers.length === 0 || !botConfig.botToken) {
+  const activeToken = getEffectiveBotToken();
+  if (activeUsers.length === 0 || !activeToken) {
     return 0;
   }
 
@@ -562,7 +776,7 @@ export async function trigger2359DailyReportExecution(targetYMD: string): Promis
 
   const sendPromises = activeUsers.map(u => 
     sendTelegramMessage(
-      botConfig.botToken,
+      activeToken,
       u.telegramId,
       reportText,
       getMainMenuReplyKeyboard()
@@ -587,7 +801,8 @@ export async function trigger2359DailyReportExecution(targetYMD: string): Promis
 
 export async function triggerMorningDigestExecution(targetYMD: string): Promise<number> {
   const activeUsers = cachedTelegramUsers.filter(u => u.active && u.telegramId);
-  if (activeUsers.length === 0 || !botConfig.botToken) {
+  const activeToken = getEffectiveBotToken();
+  if (activeUsers.length === 0 || !activeToken) {
     return 0;
   }
 
@@ -595,7 +810,7 @@ export async function triggerMorningDigestExecution(targetYMD: string): Promise<
 
   const sendPromises = activeUsers.map(u => 
     sendTelegramMessage(
-      botConfig.botToken,
+      activeToken,
       u.telegramId,
       digestText,
       getMainMenuReplyKeyboard()
@@ -623,7 +838,8 @@ export function startScheduledJobs() {
 
   scheduledJobsInterval = setInterval(async () => {
     try {
-      if (!botConfig.isActive || !botConfig.botToken) {
+      const activeToken = getEffectiveBotToken();
+      if (!botConfig.isActive || !activeToken) {
         return;
       }
 
@@ -668,7 +884,8 @@ export function startScheduledJobs() {
 // REAL-TIME NEW STUDENT NOTIFICATION TO LEADERS
 // -------------------------------------------------------------
 async function broadcastNewStudentNotification(student: Student) {
-  if (!botConfig.isActive || !botConfig.botToken || botConfig.notifyOnNewStudent === false) {
+  const activeToken = getEffectiveBotToken();
+  if (!botConfig.isActive || !activeToken || botConfig.notifyOnNewStudent === false) {
     return;
   }
   const activeUsers = cachedTelegramUsers.filter(u => u.active && u.telegramId);
@@ -681,7 +898,7 @@ async function broadcastNewStudentNotification(student: Student) {
 
   for (const user of activeUsers) {
     sendTelegramMessage(
-      botConfig.botToken,
+      activeToken,
       user.telegramId,
       alertText,
       getMainMenuReplyKeyboard()
@@ -701,6 +918,16 @@ async function loadInitialDataFromFirestore() {
     if (cfgSnap.exists()) {
       botConfig = { ...DEFAULT_TELEGRAM_CONFIG, ...(cfgSnap.data() as TelegramBotConfig) };
       console.log(`[TELEGRAM_BOT] Config loaded: active=${botConfig.isActive}, username=${botConfig.botUsername || 'None'}`);
+    }
+
+    // 1.1 Railway Environment Variable Token fallback
+    const envToken = (process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    if (!botConfig.botToken && envToken) {
+      botConfig.botToken = envToken;
+      if (botConfig.isActive === undefined || botConfig.isActive === false) {
+        botConfig.isActive = true;
+      }
+      console.log('[TELEGRAM_BOT] Bot token auto-configured from Railway Environment Variables.');
     }
 
     // 2. Load users
@@ -734,8 +961,9 @@ async function loadInitialDataFromFirestore() {
 
     console.log(`[TELEGRAM_BOT] Initial boot data ready: ${cachedStudents.length} students, ${cachedBranches.length} branches, ${cachedTelegramUsers.length} users, ${cachedReminders.length} reminders.`);
 
-    // Start polling immediately if active
-    if (botConfig.isActive && botConfig.botToken) {
+    // Start single polling loop immediately if active
+    const activeToken = getEffectiveBotToken();
+    if (botConfig.isActive && activeToken) {
       restartBotPolling();
     }
   } catch (err: any) {
@@ -847,6 +1075,7 @@ export function initializeBotSync() {
   // 6. Listen to Telegram Bot Settings
   try {
     const configDoc = doc(db, 'system_settings', 'telegram_bot');
+    let isFirstConfigSnapshot = true;
     onSnapshot(configDoc, (snap) => {
       if (snap.exists()) {
         const data = snap.data() as TelegramBotConfig;
@@ -858,11 +1087,21 @@ export function initializeBotSync() {
           ...data,
         };
 
+        const envToken = (process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || '').trim();
+        if (!botConfig.botToken && envToken) {
+          botConfig.botToken = envToken;
+          if (botConfig.isActive === undefined) {
+            botConfig.isActive = true;
+          }
+        }
+
         console.log(`[TELEGRAM_BOT] Config updated from Firestore. Active: ${botConfig.isActive}, Username: ${botConfig.botUsername || 'None'}`);
 
-        if (prevToken !== botConfig.botToken || prevActive !== botConfig.isActive) {
+        // Avoid duplicate boot-time restarts; only restart if token or active status changed
+        if (!isFirstConfigSnapshot && (prevToken !== botConfig.botToken || prevActive !== botConfig.isActive)) {
           restartBotPolling();
         }
+        isFirstConfigSnapshot = false;
       }
     }, (err) => {
       console.warn('[TELEGRAM_BOT] Firestore telegram_bot config listener warning:', err.message);
@@ -882,7 +1121,12 @@ export function initializeBotSync() {
 // PUBLIC GETTERS & SETTERS FOR EXPRESS SERVER
 // -------------------------------------------------------------
 export function getBotConfig(): TelegramBotConfig {
-  return botConfig;
+  const effectiveToken = getEffectiveBotToken();
+  return {
+    ...botConfig,
+    botToken: effectiveToken || botConfig.botToken,
+    isActive: botConfig.isActive || Boolean(effectiveToken)
+  };
 }
 
 export function getCachedStudents(): Student[] {
@@ -902,6 +1146,9 @@ export function getCachedSuperAdminPassword(): string {
 }
 
 export async function updateBotConfigLocallyAndRemote(newConfig: Partial<TelegramBotConfig>): Promise<TelegramBotConfig> {
+  // Stop existing polling cleanly before applying new configuration
+  await stopBotPollingAsync();
+
   botConfig = {
     ...botConfig,
     ...newConfig,
@@ -915,8 +1162,9 @@ export async function updateBotConfigLocallyAndRemote(newConfig: Partial<Telegra
     console.error('[TELEGRAM_BOT] Failed to save config to Firestore:', e);
   }
 
+  // Restart cleanly with updated token/active status
   restartBotPolling();
-  return botConfig;
+  return getBotConfig();
 }
 
 // User CRUD operations
@@ -1011,7 +1259,8 @@ export async function deleteTelegramUser(id: string): Promise<{ success: boolean
 
 // Test message sending
 export async function sendTestMessageToUsers(targetTelegramId?: string): Promise<{ ok: boolean; count?: number; error?: string }> {
-  if (!botConfig.botToken) {
+  const activeToken = getEffectiveBotToken();
+  if (!activeToken) {
     return { ok: false, error: "Telegram Bot Token kiritilmagan!" };
   }
 
@@ -1049,7 +1298,7 @@ export async function sendTestMessageToUsers(targetTelegramId?: string): Promise
 `Siz endi istalgan vaqtda quyidagi menyu tugmalari orqali barcha filiallar statistikasi va kunlik hisobotlarni real-time ko‘rib borishingiz mumkin. Shuningdek, har kuni soat <b>23:59 da</b> avtomatik kunlik hisobot yuboriladi.`;
 
     const res = await sendTelegramMessage(
-      botConfig.botToken,
+      activeToken,
       user.telegramId,
       testText,
       getMainMenuReplyKeyboard()
@@ -1080,7 +1329,8 @@ export function getCachedReminders(): Reminder[] {
 
 // Manual trigger 23:59 Daily Report
 export async function triggerManual2359DailyReport(targetTelegramId?: string): Promise<{ ok: boolean; count?: number; error?: string }> {
-  if (!botConfig.botToken) {
+  const activeToken = getEffectiveBotToken();
+  if (!activeToken) {
     return { ok: false, error: "Bot token sozlanmagan!" };
   }
 
@@ -1109,7 +1359,7 @@ export async function triggerManual2359DailyReport(targetTelegramId?: string): P
 
   for (const user of targets) {
     const res = await sendTelegramMessage(
-      botConfig.botToken,
+      activeToken,
       user.telegramId,
       reportText,
       getMainMenuReplyKeyboard()
@@ -1126,7 +1376,8 @@ export async function triggerManual2359DailyReport(targetTelegramId?: string): P
 
 // Manual trigger 09:00 Morning Reminders Digest
 export async function triggerManualMorningReminders(targetTelegramId?: string): Promise<{ ok: boolean; count?: number; error?: string }> {
-  if (!botConfig.botToken) {
+  const activeToken = getEffectiveBotToken();
+  if (!activeToken) {
     return { ok: false, error: "Bot token sozlanmagan!" };
   }
 
@@ -1151,7 +1402,7 @@ export async function triggerManualMorningReminders(targetTelegramId?: string): 
 
   for (const user of targets) {
     const res = await sendTelegramMessage(
-      botConfig.botToken,
+      activeToken,
       user.telegramId,
       digestText,
       getMainMenuReplyKeyboard()
@@ -1203,9 +1454,10 @@ export function getBotDiagnostics() {
 
 // Webhook update processor for dual Webhook + Long-polling support
 export async function handleTelegramWebhookUpdate(update: any): Promise<boolean> {
-  if (!botConfig.botToken) return false;
+  const activeToken = getEffectiveBotToken();
+  if (!activeToken) return false;
   try {
-    await handleTelegramUpdate(update, botConfig.botToken);
+    await handleTelegramUpdate(update, activeToken);
     return true;
   } catch (e) {
     console.error('[TELEGRAM_WEBHOOK] Error handling webhook update:', e);

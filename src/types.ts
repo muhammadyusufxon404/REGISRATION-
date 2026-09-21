@@ -123,7 +123,7 @@ export interface TelegramBotConfig {
   notifyOnNewStudent?: boolean; // Real-time alert to leaders when student registered
   notifyDailyReportAt2359?: boolean; // Automatic 23:59 summary report
   notifyMorningDigestAt0900?: boolean; // Morning 09:00 task & reminder digest
-  pollingStatus?: 'running' | 'idle' | 'error';
+  pollingStatus?: 'running' | 'idle' | 'error' | 'standby' | 'conflict_backoff';
   lastHeartbeatAt?: string;
   updatedAt?: string;
 }

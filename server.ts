@@ -4,6 +4,7 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { 
   initializeBotSync, 
+  stopBotPollingAsync,
   getBotConfig, 
   updateBotConfigLocallyAndRemote, 
   verifyTelegramBotToken, 
@@ -691,5 +692,20 @@ process.on('unhandledRejection', (reason, promise) => {
 process.on('uncaughtException', (err) => {
   console.error('[SERVER] Uncaught Exception:', err);
 });
+
+// Graceful shutdown handling for Railway redeploys and container restarts
+async function handleGracefulShutdown(signal: string) {
+  console.log(`[SERVER] Received ${signal}. Starting graceful shutdown...`);
+  try {
+    await stopBotPollingAsync();
+    console.log('[SERVER] Telegram bot polling cleanly stopped and lease released.');
+  } catch (err) {
+    console.error('[SERVER] Error stopping telegram bot polling on shutdown:', err);
+  }
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => handleGracefulShutdown('SIGINT'));
 
 startServer();

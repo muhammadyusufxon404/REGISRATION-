@@ -6,5 +6,7 @@
   "firestoreDatabaseId": "ai-studio-ebb1e345-b449-4697-bff5-86550ce5db05",
   "storageBucket": "analog-winter-8tpfc.firebasestorage.app",
   "messagingSenderId": "329392182300",
-  "measurementId": ""
+  "measurementId": "",
+  "oAuthClientId": "329392182300-bh5q34ib1khe4irh29uulorqte4enr0e.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }
