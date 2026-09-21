@@ -110,6 +110,8 @@ export interface TelegramUser {
   active: boolean;
   createdAt: string;
   lastBotMessageId?: number;
+  lastBotContentMessageId?: number;
+  lastBotMenuAnchorId?: number;
 }
 
 export interface TelegramBotConfig {

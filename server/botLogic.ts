@@ -609,7 +609,8 @@ export const BOT_MAIN_MENU_KEYBOARD = {
     [{ text: '📈 Umumiy ko‘rsatkich' }, { text: '🔄 Yangilash' }]
   ],
   resize_keyboard: true,
-  is_persistent: true
+  is_persistent: true,
+  input_field_placeholder: 'Kerakli bo‘limni tanlang...'
 };
 
 /**
