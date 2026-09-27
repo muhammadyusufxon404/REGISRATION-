@@ -4,17 +4,19 @@ import {
   BookOpen, CheckCircle2, Phone, User, Sparkles, Building2, 
   ArrowRight, ShieldCheck, Clock, AlertCircle, Award
 } from 'lucide-react';
-import defaultPromoBanner from '../assets/images/magistr_promo_banner_1790488526595.jpg';
-import defaultIeltsBanner from '../assets/images/magistr_ielts_banner_1790488540012.jpg';
+import defaultPromoBanner from '../assets/images/magistr_promo_banner_1790488526595.webp';
+import defaultIeltsBanner from '../assets/images/magistr_ielts_banner_1790488540012.webp';
 
 interface RegistrationLandingPageProps {
   link: RegistrationLink;
   onRegisterLead: (leadData: Omit<TargetologLead, 'id' | 'createdAt' | 'status' | 'date'>) => Promise<{ success: boolean; isDuplicate?: boolean; message?: string }>;
+  isSyncing?: boolean;
 }
 
 export default function RegistrationLandingPage({
   link,
-  onRegisterLead
+  onRegisterLead,
+  isSyncing = false
 }: RegistrationLandingPageProps) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('+998 ');
@@ -128,9 +130,17 @@ export default function RegistrationLandingPage({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 bg-white/10 text-white/90 px-2.5 py-1 rounded-full text-[11px] font-semibold backdrop-blur-xs">
-            <Building2 className="w-3.5 h-3.5 text-amber-300" />
-            <span>{link.branchName}</span>
+          <div className="flex items-center gap-1.5">
+            {isSyncing && (
+              <span className="inline-flex items-center gap-1 text-[10px] text-amber-300/80 bg-amber-400/10 px-2 py-0.5 rounded-full font-mono">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
+                <span>yangilanmoqda...</span>
+              </span>
+            )}
+            <div className="flex items-center gap-1 bg-white/10 text-white/90 px-2.5 py-1 rounded-full text-[11px] font-semibold backdrop-blur-xs">
+              <Building2 className="w-3.5 h-3.5 text-amber-300" />
+              <span>{link.branchName}</span>
+            </div>
           </div>
         </header>
 
@@ -141,6 +151,9 @@ export default function RegistrationLandingPage({
             alt={link.title}
             className="w-full h-full object-cover object-center select-none"
             loading="eager"
+            // @ts-ignore
+            fetchPriority="high"
+            decoding="async"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
           

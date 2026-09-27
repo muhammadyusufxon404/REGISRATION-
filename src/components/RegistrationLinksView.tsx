@@ -6,8 +6,8 @@ import {
   TrendingUp, Users, CheckCircle2, AlertCircle, Eye, Power, Image as ImageIcon,
   Upload, X, ArrowUpRight, Loader2
 } from 'lucide-react';
-import defaultPromoBanner from '../assets/images/magistr_promo_banner_1790488526595.jpg';
-import defaultIeltsBanner from '../assets/images/magistr_ielts_banner_1790488540012.jpg';
+import defaultPromoBanner from '../assets/images/magistr_promo_banner_1790488526595.webp';
+import defaultIeltsBanner from '../assets/images/magistr_ielts_banner_1790488540012.webp';
 import ModalOverlay from './ModalOverlay';
 import ConfirmModal from './ConfirmModal';
 import ImagePreviewModal from './ImagePreviewModal';

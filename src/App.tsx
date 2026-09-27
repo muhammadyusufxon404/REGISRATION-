@@ -29,6 +29,58 @@ import { compareStudentsNewestFirst } from './utils/dateUtils';
 import { AdminLoginModal, AdminPanelModal } from './components/AdminPanel';
 import { TelegramBotModal } from './components/TelegramBotModal';
 import { safeFetchJson } from './lib/api';
+import defaultPromoBanner from './assets/images/magistr_promo_banner_1790488526595.webp';
+import defaultIeltsBanner from './assets/images/magistr_ielts_banner_1790488540012.webp';
+
+const LINK_CACHE_PREFIX = 'magistr_cached_link_v1_';
+
+function getInitialPublicLink(rawSlug: string): RegistrationLink {
+  const clean = rawSlug.trim();
+  const lower = clean.toLowerCase();
+
+  // 1. Instant check from local cache (0ms retrieval)
+  try {
+    const cachedStr = localStorage.getItem(`${LINK_CACHE_PREFIX}${clean}`) || localStorage.getItem(`${LINK_CACHE_PREFIX}${lower}`);
+    if (cachedStr) {
+      const parsed = JSON.parse(cachedStr);
+      if (parsed && (parsed.slug || parsed.id)) {
+        return parsed as RegistrationLink;
+      }
+    }
+  } catch (e) {}
+
+  // 2. High-fidelity instant inferrence so UI is NEVER blank and NEVER blocks
+  const isIelts = lower.includes('ielts');
+  const isKorean = lower.includes('koreys') || lower.includes('korean') || lower.includes('topik');
+  const isRussian = lower.includes('rus') || lower.includes('russian');
+  const isEnglish = lower.includes('ingliz') || lower.includes('english') || lower.includes('cefr');
+
+  const course = isIelts 
+    ? 'IELTS' 
+    : (isKorean ? 'Koreys tili' : (isRussian ? 'Rus tili' : (isEnglish ? 'Ingliz tili' : 'IELTS')));
+
+  const title = isIelts 
+    ? 'IELTS 8+ Tayyorgarlik' 
+    : `${course} kursi bo‘yicha qabul`;
+
+  return {
+    id: `instant-${lower}`,
+    slug: clean,
+    title,
+    course,
+    branchId: DEFAULT_BRANCH_ID,
+    branchName: DEFAULT_BRANCH_NAME,
+    targetologistId: 'targ-1',
+    targetologistName: 'Bosh Targetolog',
+    targetologistUsername: 'targetolog',
+    bannerUrl: isIelts ? defaultIeltsBanner : defaultPromoBanner,
+    createdAt: new Date().toISOString(),
+    date: new Date().toISOString().split('T')[0],
+    isActive: true,
+    totalVisits: 0,
+    totalSubmissions: 0
+  };
+}
 
 export default function App() {
   // Core Database synced with real-time Firestore
@@ -67,9 +119,11 @@ export default function App() {
     return null;
   });
 
-  // Dedicated states for Public Link Resolution (avoids CRM table race conditions)
-  const [publicMatchedLink, setPublicMatchedLink] = useState<RegistrationLink | null>(null);
-  const [publicLinkLoading, setPublicLinkLoading] = useState<boolean>(() => Boolean(publicLinkSlug));
+  // Dedicated states for Public Link Resolution (instant 0ms render with background sync)
+  const [publicMatchedLink, setPublicMatchedLink] = useState<RegistrationLink | null>(() => {
+    return publicLinkSlug ? getInitialPublicLink(publicLinkSlug) : null;
+  });
+  const [isLinkSyncing, setIsLinkSyncing] = useState<boolean>(() => Boolean(publicLinkSlug));
   const [publicLinkErrorCode, setPublicLinkErrorCode] = useState<string | null>(null);
   const [publicLinkErrorMessage, setPublicLinkErrorMessage] = useState<string>('');
   const [showDebugDetails, setShowDebugDetails] = useState<boolean>(false);
@@ -268,8 +322,13 @@ export default function App() {
     }
   }, [session, selectedBranchFilter]);
 
-  // Load and listen to Firestore real-time updates for Students
+  // Load and listen to Firestore real-time updates for Students (CRM only)
   useEffect(() => {
+    if (publicLinkSlug) {
+      setLoading(false);
+      return;
+    }
+
     const colRef = collection(db, 'students');
     const unsubscribe = onSnapshot(colRef, (snapshot) => {
       const list: Student[] = [];
@@ -289,10 +348,12 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [publicLinkSlug]);
 
-  // Load and listen to Firestore real-time updates for Reminders
+  // Load and listen to Firestore real-time updates for Reminders (CRM only)
   useEffect(() => {
+    if (publicLinkSlug) return;
+
     const colRef = collection(db, 'reminders');
     const unsubscribe = onSnapshot(colRef, (snapshot) => {
       const list: Reminder[] = [];
@@ -318,10 +379,12 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [publicLinkSlug]);
 
-  // Load and listen to Firestore real-time updates for Branches
+  // Load and listen to Firestore real-time updates for Branches (CRM only)
   useEffect(() => {
+    if (publicLinkSlug) return;
+
     const colRef = collection(db, 'branches');
     const unsubscribe = onSnapshot(colRef, async (snapshot) => {
       const list: Branch[] = [];
@@ -353,10 +416,12 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [publicLinkSlug]);
 
-  // Load and listen to Firestore real-time updates for Super Admin Credentials
+  // Load and listen to Firestore real-time updates for Super Admin Credentials (CRM only)
   useEffect(() => {
+    if (publicLinkSlug) return;
+
     const unsub = onSnapshot(doc(db, 'system_settings', 'superadmin'), (snap) => {
       if (snap.exists()) {
         const data = snap.data() as SuperAdminConfig;
@@ -372,10 +437,12 @@ export default function App() {
     });
 
     return () => unsub();
-  }, []);
+  }, [publicLinkSlug]);
 
-  // Load and listen to Firestore real-time updates for Targetolog Leads
+  // Load and listen to Firestore real-time updates for Targetolog Leads (CRM only)
   useEffect(() => {
+    if (publicLinkSlug) return;
+
     const colRef = collection(db, 'targetolog_leads');
     const unsubscribe = onSnapshot(colRef, (snapshot) => {
       const list: TargetologLead[] = [];
@@ -394,10 +461,12 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [publicLinkSlug]);
 
-  // Load and listen to Firestore real-time updates for Targetologists
+  // Load and listen to Firestore real-time updates for Targetologists (CRM only)
   useEffect(() => {
+    if (publicLinkSlug) return;
+
     const colRef = collection(db, 'targetologists');
     const unsubscribe = onSnapshot(colRef, async (snapshot) => {
       const list: Targetologist[] = [];
@@ -428,10 +497,12 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [publicLinkSlug]);
 
-  // Load and listen to Firestore real-time updates for Registration Links
+  // Load and listen to Firestore real-time updates for Registration Links (CRM only)
   useEffect(() => {
+    if (publicLinkSlug) return;
+
     const colRef = collection(db, 'registration_links');
     const unsubscribe = onSnapshot(colRef, async (snapshot) => {
       const list: RegistrationLink[] = [];
@@ -450,6 +521,7 @@ export default function App() {
           targetologistId: 'targ-1',
           targetologistName: 'Bosh Targetolog',
           targetologistUsername: 'targetolog',
+          bannerUrl: defaultIeltsBanner,
           createdAt: new Date().toISOString(),
           date: new Date().toISOString().split('T')[0],
           isActive: true,
@@ -471,82 +543,65 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [publicLinkSlug]);
 
-  // Dedicated Effect: Public Registration Link Lookup with comprehensive debug & zero race conditions
+  // Dedicated Effect: Public Registration Link Lookup with parallel query, caching, and instant render
   useEffect(() => {
     if (!publicLinkSlug) {
-      setPublicLinkLoading(false);
+      setIsLinkSyncing(false);
       return;
     }
-
-    setPublicLinkLoading(true);
-    setPublicLinkErrorCode(null);
-    setPublicLinkErrorMessage('');
 
     const cleanSlug = publicLinkSlug.trim();
     const lowerSlug = cleanSlug.toLowerCase();
 
     console.log("[MAGISTR_DEBUG] =========================================");
     console.log("[MAGISTR_DEBUG] Registration slug:", cleanSlug);
-    console.log("[MAGISTR_DEBUG] Firebase project:", resolvedFirebaseConfig.projectId);
-    console.log("[MAGISTR_DEBUG] Database ID:", resolvedFirebaseConfig.firestoreDatabaseId);
-    console.log("[MAGISTR_DEBUG] Collection: registration_links");
-    console.log("[MAGISTR_DEBUG] Querying link document in Firestore...");
+    console.log("[MAGISTR_DEBUG] Background syncing link document from Firestore...");
 
     let isSubscribed = true;
 
     async function loadLink() {
+      setIsLinkSyncing(true);
       try {
         const colRef = collection(db, 'registration_links');
+
+        // Parallel Query Execution (Single network roundtrip!)
+        const queryPromises: Promise<any>[] = [
+          getDocs(query(colRef, where('slug', '==', cleanSlug), limit(1))),
+          getDoc(doc(db, 'registration_links', cleanSlug))
+        ];
+        if (lowerSlug !== cleanSlug) {
+          queryPromises.push(getDocs(query(colRef, where('slug', '==', lowerSlug), limit(1))));
+        }
+
+        const results = await Promise.allSettled(queryPromises);
         let matched: RegistrationLink | null = null;
 
-        // 1. Direct query by exact slug field
-        try {
-          const qExact = query(colRef, where('slug', '==', cleanSlug), limit(1));
-          const snapExact = await getDocs(qExact);
-          if (!snapExact.empty) {
-            const docSnap = snapExact.docs[0];
-            matched = { ...docSnap.data(), id: docSnap.id } as RegistrationLink;
-            console.log("[MAGISTR_DEBUG] Query result: MATCHED by exact slug:", matched.slug, matched.id);
-          }
-        } catch (queryErr) {
-          console.warn("[MAGISTR_DEBUG] Exact slug query check:", queryErr);
+        // Check exact slug query result
+        if (results[0].status === 'fulfilled' && !results[0].value.empty) {
+          const docSnap = results[0].value.docs[0];
+          matched = { ...docSnap.data(), id: docSnap.id } as RegistrationLink;
+          console.log("[MAGISTR_DEBUG] Matched via parallel exact slug query:", matched.slug);
         }
 
-        // 2. Query by lowercased slug field if not found yet
-        if (!matched && lowerSlug !== cleanSlug) {
-          try {
-            const qLower = query(colRef, where('slug', '==', lowerSlug), limit(1));
-            const snapLower = await getDocs(qLower);
-            if (!snapLower.empty) {
-              const docSnap = snapLower.docs[0];
-              matched = { ...docSnap.data(), id: docSnap.id } as RegistrationLink;
-              console.log("[MAGISTR_DEBUG] Query result: MATCHED by lowercase slug:", matched.slug, matched.id);
-            }
-          } catch (queryErr) {
-            console.warn("[MAGISTR_DEBUG] Lowercase slug query check:", queryErr);
-          }
+        // Check doc ID get result
+        if (!matched && results[1].status === 'fulfilled' && results[1].value.exists()) {
+          matched = { ...results[1].value.data(), id: results[1].value.id } as RegistrationLink;
+          console.log("[MAGISTR_DEBUG] Matched via parallel doc ID lookup:", matched.id);
         }
 
-        // 3. Direct document lookup by docId (in case doc id is the slug)
-        if (!matched) {
-          try {
-            const docSnap = await getDoc(doc(db, 'registration_links', cleanSlug));
-            if (docSnap.exists()) {
-              matched = { ...docSnap.data(), id: docSnap.id } as RegistrationLink;
-              console.log("[MAGISTR_DEBUG] Query result: MATCHED by doc ID:", matched.id);
-            }
-          } catch (docErr) {
-            console.warn("[MAGISTR_DEBUG] Doc ID direct check:", docErr);
-          }
+        // Check lowercase query result
+        if (!matched && results[2] && results[2].status === 'fulfilled' && !results[2].value.empty) {
+          const docSnap = results[2].value.docs[0];
+          matched = { ...docSnap.data(), id: docSnap.id } as RegistrationLink;
+          console.log("[MAGISTR_DEBUG] Matched via parallel lowercase slug query:", matched.slug);
         }
 
-        // 4. Scan collection as fallback
+        // If not found in direct queries, quick scan of collection as safety net
         if (!matched) {
           try {
             const allSnap = await getDocs(colRef);
-            console.log(`[MAGISTR_DEBUG] Scanned ${allSnap.size} links in collection`);
             allSnap.forEach((d) => {
               const data = { ...d.data(), id: d.id } as RegistrationLink;
               if (
@@ -557,17 +612,13 @@ export default function App() {
                 matched = data;
               }
             });
-            if (matched) {
-              console.log("[MAGISTR_DEBUG] Query result: MATCHED via collection scan:", matched.slug, matched.id);
-            }
           } catch (scanErr) {
-            console.warn("[MAGISTR_DEBUG] Collection scan check:", scanErr);
+            console.warn("[MAGISTR_DEBUG] Collection scan notice:", scanErr);
           }
         }
 
-        // 5. Default starter link fallback for "ielts-85" if freshly deployed or empty
+        // Default starter link fallback for "ielts-85" if collection is fresh
         if (!matched && (lowerSlug === 'ielts-85' || lowerSlug === 'rl-1001')) {
-          console.log("[MAGISTR_DEBUG] Default sample link ielts-85 being prepared...");
           const sampleLink: RegistrationLink = {
             id: 'RL-1001',
             slug: 'ielts-85',
@@ -578,6 +629,7 @@ export default function App() {
             targetologistId: 'targ-1',
             targetologistName: 'Bosh Targetolog',
             targetologistUsername: 'targetolog',
+            bannerUrl: defaultIeltsBanner,
             createdAt: new Date().toISOString(),
             date: new Date().toISOString().split('T')[0],
             isActive: true,
@@ -587,9 +639,7 @@ export default function App() {
           try {
             await setDoc(doc(db, 'registration_links', 'RL-1001'), sampleLink);
             matched = sampleLink;
-            console.log("[MAGISTR_DEBUG] Successfully seeded RL-1001 (ielts-85) to Firestore");
           } catch (seedErr) {
-            console.warn("[MAGISTR_DEBUG] Note on seeding:", seedErr);
             matched = sampleLink;
           }
         }
@@ -600,8 +650,7 @@ export default function App() {
           console.warn("[MAGISTR_DEBUG] Query result: LINK_NOT_FOUND for slug:", cleanSlug);
           setPublicLinkErrorCode('LINK_NOT_FOUND');
           setPublicLinkErrorMessage(`«${cleanSlug}» havolasi topilmadi. Havola nomi yoki manzilini tekshiring.`);
-          setPublicMatchedLink(null);
-          setPublicLinkLoading(false);
+          setIsLinkSyncing(false);
           return;
         }
 
@@ -611,7 +660,7 @@ export default function App() {
           setPublicLinkErrorCode('LINK_INACTIVE');
           setPublicLinkErrorMessage("Ushbu ro‘yxatdan o‘tish kampaniyasi to‘xtatilgan yoki faol emas.");
           setPublicMatchedLink(matched);
-          setPublicLinkLoading(false);
+          setIsLinkSyncing(false);
           return;
         }
 
@@ -624,17 +673,24 @@ export default function App() {
             setPublicLinkErrorCode('EXPIRED_LINK');
             setPublicLinkErrorMessage(`Ushbu ro‘yxatdan o‘tish muddati yakunlangan (${new Date((matched as any).expiresAt).toLocaleDateString('uz-UZ')}).`);
             setPublicMatchedLink(matched);
-            setPublicLinkLoading(false);
+            setIsLinkSyncing(false);
             return;
           }
         }
 
-        console.log("[MAGISTR_DEBUG] Link ready! Banner course:", matched.course, "Branch:", matched.branchName);
+        console.log("[MAGISTR_DEBUG] Link ready and cached! Course:", matched.course, "Branch:", matched.branchName);
         console.log("[MAGISTR_DEBUG] =========================================");
+        
+        // Update state & cache
         setPublicMatchedLink(matched);
         setPublicLinkErrorCode(null);
         setPublicLinkErrorMessage('');
-        setPublicLinkLoading(false);
+        setIsLinkSyncing(false);
+
+        try {
+          localStorage.setItem(`${LINK_CACHE_PREFIX}${cleanSlug}`, JSON.stringify(matched));
+          localStorage.setItem(`${LINK_CACHE_PREFIX}${lowerSlug}`, JSON.stringify(matched));
+        } catch (e) {}
 
         // Increment visit count asynchronously in Firestore
         try {
@@ -646,6 +702,7 @@ export default function App() {
 
       } catch (err: any) {
         if (!isSubscribed) return;
+        setIsLinkSyncing(false);
         console.error("[MAGISTR_DEBUG] Firestore query error during link lookup:", err);
         const errMsg = err?.message || String(err);
         if (
@@ -662,7 +719,6 @@ export default function App() {
           setPublicLinkErrorCode('FIREBASE_CONFIG_ERROR');
           setPublicLinkErrorMessage(errMsg);
         }
-        setPublicLinkLoading(false);
       }
     }
 
@@ -1573,23 +1629,12 @@ export default function App() {
 
   // When accessing a public registration link from Meta Ads
   if (publicLinkSlug) {
-    if (publicLinkLoading) {
-      return (
-        <div className="min-h-screen bg-[#0A1128] flex items-center justify-center p-4 text-white font-sans">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-10 h-10 border-4 border-amber-400 border-t-transparent rounded-full animate-spin"></div>
-            <p className="font-bold text-sm text-slate-300">MAGISTR sahifasi yuklanmoqda...</p>
-            <p className="text-xs text-slate-500 font-mono">/register/{publicLinkSlug}</p>
-          </div>
-        </div>
-      );
-    }
-
     if (publicMatchedLink && !publicLinkErrorCode) {
       return (
         <RegistrationLandingPage 
           link={publicMatchedLink} 
           onRegisterLead={handlePublicLeadRegistration} 
+          isSyncing={isLinkSyncing}
         />
       );
     }
