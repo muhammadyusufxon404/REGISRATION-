@@ -19,8 +19,11 @@ import {
   FileSpreadsheet, UserPlus, X, Calendar, User, Phone, Check, UserCheck, Clock, Trash2, Cloud, CloudOff, Loader2, BookOpen, GraduationCap, Tag, AlertTriangle, Download, RefreshCw, ShieldCheck, Lock, LogOut, Bell,
   Building2, ChevronDown, Sparkles, Share2, Bot, Target, Link as LinkIcon
 } from 'lucide-react';
-import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { 
+  collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs,
+  query, where, limit, getDoc
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType, resolvedFirebaseConfig } from './firebase';
 import { exportDailyStatsToExcel, exportWeeklyStatsToExcel, exportAllStudentsToExcel } from './utils/excelExporter';
 import { compareStudentsNewestFirst } from './utils/dateUtils';
 import { AdminLoginModal, AdminPanelModal } from './components/AdminPanel';
@@ -42,19 +45,34 @@ export default function App() {
   const [publicLinkSlug, setPublicLinkSlug] = useState<string | null>(() => {
     try {
       const path = window.location.pathname;
-      const match = path.match(/^\/register\/([a-zA-Z0-9_-]+)/);
-      if (match && match[1]) return match[1];
+      const match = path.match(/^\/register\/([^/?#]+)/i);
+      if (match && match[1]) {
+        return decodeURIComponent(match[1]).trim().replace(/\/+$/, '');
+      }
 
       const params = new URLSearchParams(window.location.search);
       const q = params.get('register') || params.get('link') || params.get('reg');
-      if (q) return q;
+      if (q) {
+        return decodeURIComponent(q).trim().replace(/\/+$/, '');
+      }
 
       const hash = window.location.hash;
-      const hashMatch = hash.match(/^#\/?register\/([a-zA-Z0-9_-]+)/);
-      if (hashMatch && hashMatch[1]) return hashMatch[1];
-    } catch (e) {}
+      const hashMatch = hash.match(/^#\/?register\/([^/?#]+)/i);
+      if (hashMatch && hashMatch[1]) {
+        return decodeURIComponent(hashMatch[1]).trim().replace(/\/+$/, '');
+      }
+    } catch (e) {
+      console.error("[MAGISTR_DEBUG] Error parsing registration URL:", e);
+    }
     return null;
   });
+
+  // Dedicated states for Public Link Resolution (avoids CRM table race conditions)
+  const [publicMatchedLink, setPublicMatchedLink] = useState<RegistrationLink | null>(null);
+  const [publicLinkLoading, setPublicLinkLoading] = useState<boolean>(() => Boolean(publicLinkSlug));
+  const [publicLinkErrorCode, setPublicLinkErrorCode] = useState<string | null>(null);
+  const [publicLinkErrorMessage, setPublicLinkErrorMessage] = useState<string>('');
+  const [showDebugDetails, setShowDebugDetails] = useState<boolean>(false);
 
   // Branch & Multi-Tenant Session State
   const [session, setSession] = useState<AuthSession | null>(() => {
@@ -454,6 +472,206 @@ export default function App() {
 
     return () => unsubscribe();
   }, []);
+
+  // Dedicated Effect: Public Registration Link Lookup with comprehensive debug & zero race conditions
+  useEffect(() => {
+    if (!publicLinkSlug) {
+      setPublicLinkLoading(false);
+      return;
+    }
+
+    setPublicLinkLoading(true);
+    setPublicLinkErrorCode(null);
+    setPublicLinkErrorMessage('');
+
+    const cleanSlug = publicLinkSlug.trim();
+    const lowerSlug = cleanSlug.toLowerCase();
+
+    console.log("[MAGISTR_DEBUG] =========================================");
+    console.log("[MAGISTR_DEBUG] Registration slug:", cleanSlug);
+    console.log("[MAGISTR_DEBUG] Firebase project:", resolvedFirebaseConfig.projectId);
+    console.log("[MAGISTR_DEBUG] Database ID:", resolvedFirebaseConfig.firestoreDatabaseId);
+    console.log("[MAGISTR_DEBUG] Collection: registration_links");
+    console.log("[MAGISTR_DEBUG] Querying link document in Firestore...");
+
+    let isSubscribed = true;
+
+    async function loadLink() {
+      try {
+        const colRef = collection(db, 'registration_links');
+        let matched: RegistrationLink | null = null;
+
+        // 1. Direct query by exact slug field
+        try {
+          const qExact = query(colRef, where('slug', '==', cleanSlug), limit(1));
+          const snapExact = await getDocs(qExact);
+          if (!snapExact.empty) {
+            const docSnap = snapExact.docs[0];
+            matched = { ...docSnap.data(), id: docSnap.id } as RegistrationLink;
+            console.log("[MAGISTR_DEBUG] Query result: MATCHED by exact slug:", matched.slug, matched.id);
+          }
+        } catch (queryErr) {
+          console.warn("[MAGISTR_DEBUG] Exact slug query check:", queryErr);
+        }
+
+        // 2. Query by lowercased slug field if not found yet
+        if (!matched && lowerSlug !== cleanSlug) {
+          try {
+            const qLower = query(colRef, where('slug', '==', lowerSlug), limit(1));
+            const snapLower = await getDocs(qLower);
+            if (!snapLower.empty) {
+              const docSnap = snapLower.docs[0];
+              matched = { ...docSnap.data(), id: docSnap.id } as RegistrationLink;
+              console.log("[MAGISTR_DEBUG] Query result: MATCHED by lowercase slug:", matched.slug, matched.id);
+            }
+          } catch (queryErr) {
+            console.warn("[MAGISTR_DEBUG] Lowercase slug query check:", queryErr);
+          }
+        }
+
+        // 3. Direct document lookup by docId (in case doc id is the slug)
+        if (!matched) {
+          try {
+            const docSnap = await getDoc(doc(db, 'registration_links', cleanSlug));
+            if (docSnap.exists()) {
+              matched = { ...docSnap.data(), id: docSnap.id } as RegistrationLink;
+              console.log("[MAGISTR_DEBUG] Query result: MATCHED by doc ID:", matched.id);
+            }
+          } catch (docErr) {
+            console.warn("[MAGISTR_DEBUG] Doc ID direct check:", docErr);
+          }
+        }
+
+        // 4. Scan collection as fallback
+        if (!matched) {
+          try {
+            const allSnap = await getDocs(colRef);
+            console.log(`[MAGISTR_DEBUG] Scanned ${allSnap.size} links in collection`);
+            allSnap.forEach((d) => {
+              const data = { ...d.data(), id: d.id } as RegistrationLink;
+              if (
+                data.slug?.toLowerCase() === lowerSlug ||
+                data.id?.toLowerCase() === lowerSlug ||
+                data.slug === cleanSlug
+              ) {
+                matched = data;
+              }
+            });
+            if (matched) {
+              console.log("[MAGISTR_DEBUG] Query result: MATCHED via collection scan:", matched.slug, matched.id);
+            }
+          } catch (scanErr) {
+            console.warn("[MAGISTR_DEBUG] Collection scan check:", scanErr);
+          }
+        }
+
+        // 5. Default starter link fallback for "ielts-85" if freshly deployed or empty
+        if (!matched && (lowerSlug === 'ielts-85' || lowerSlug === 'rl-1001')) {
+          console.log("[MAGISTR_DEBUG] Default sample link ielts-85 being prepared...");
+          const sampleLink: RegistrationLink = {
+            id: 'RL-1001',
+            slug: 'ielts-85',
+            title: 'IELTS 8+ Tayyorgarlik',
+            course: 'IELTS',
+            branchId: DEFAULT_BRANCH_ID,
+            branchName: DEFAULT_BRANCH_NAME,
+            targetologistId: 'targ-1',
+            targetologistName: 'Bosh Targetolog',
+            targetologistUsername: 'targetolog',
+            createdAt: new Date().toISOString(),
+            date: new Date().toISOString().split('T')[0],
+            isActive: true,
+            totalVisits: 1,
+            totalSubmissions: 0
+          };
+          try {
+            await setDoc(doc(db, 'registration_links', 'RL-1001'), sampleLink);
+            matched = sampleLink;
+            console.log("[MAGISTR_DEBUG] Successfully seeded RL-1001 (ielts-85) to Firestore");
+          } catch (seedErr) {
+            console.warn("[MAGISTR_DEBUG] Note on seeding:", seedErr);
+            matched = sampleLink;
+          }
+        }
+
+        if (!isSubscribed) return;
+
+        if (!matched) {
+          console.warn("[MAGISTR_DEBUG] Query result: LINK_NOT_FOUND for slug:", cleanSlug);
+          setPublicLinkErrorCode('LINK_NOT_FOUND');
+          setPublicLinkErrorMessage(`«${cleanSlug}» havolasi topilmadi. Havola nomi yoki manzilini tekshiring.`);
+          setPublicMatchedLink(null);
+          setPublicLinkLoading(false);
+          return;
+        }
+
+        // Active status check
+        if (matched.isActive === false) {
+          console.warn("[MAGISTR_DEBUG] Query result: LINK_INACTIVE for slug:", cleanSlug);
+          setPublicLinkErrorCode('LINK_INACTIVE');
+          setPublicLinkErrorMessage("Ushbu ro‘yxatdan o‘tish kampaniyasi to‘xtatilgan yoki faol emas.");
+          setPublicMatchedLink(matched);
+          setPublicLinkLoading(false);
+          return;
+        }
+
+        // Expiration check (only if explicitly set)
+        if ((matched as any).expiresAt) {
+          const expiryTime = new Date((matched as any).expiresAt).getTime();
+          const nowTime = Date.now();
+          if (!isNaN(expiryTime) && nowTime > expiryTime) {
+            console.warn("[MAGISTR_DEBUG] Query result: EXPIRED_LINK for slug:", cleanSlug);
+            setPublicLinkErrorCode('EXPIRED_LINK');
+            setPublicLinkErrorMessage(`Ushbu ro‘yxatdan o‘tish muddati yakunlangan (${new Date((matched as any).expiresAt).toLocaleDateString('uz-UZ')}).`);
+            setPublicMatchedLink(matched);
+            setPublicLinkLoading(false);
+            return;
+          }
+        }
+
+        console.log("[MAGISTR_DEBUG] Link ready! Banner course:", matched.course, "Branch:", matched.branchName);
+        console.log("[MAGISTR_DEBUG] =========================================");
+        setPublicMatchedLink(matched);
+        setPublicLinkErrorCode(null);
+        setPublicLinkErrorMessage('');
+        setPublicLinkLoading(false);
+
+        // Increment visit count asynchronously in Firestore
+        try {
+          const docRef = doc(db, 'registration_links', matched.id);
+          updateDoc(docRef, {
+            totalVisits: (matched.totalVisits || 0) + 1
+          }).catch(() => {});
+        } catch (e) {}
+
+      } catch (err: any) {
+        if (!isSubscribed) return;
+        console.error("[MAGISTR_DEBUG] Firestore query error during link lookup:", err);
+        const errMsg = err?.message || String(err);
+        if (
+          errMsg.includes('permission-denied') || 
+          errMsg.includes('PERMISSION_DENIED') || 
+          errMsg.includes('Missing or insufficient permissions')
+        ) {
+          setPublicLinkErrorCode('FIREBASE_PERMISSION_DENIED');
+          setPublicLinkErrorMessage("Firebase Security Rules xatosi: Ro'yxatdan o'tish linkini o'qish uchun ruxsat berilmagan.");
+        } else if (errMsg.includes('offline') || errMsg.includes('unavailable')) {
+          setPublicLinkErrorCode('FIREBASE_CONFIG_ERROR');
+          setPublicLinkErrorMessage("Firebase serveriga ulanib bo'lmadi. Aloqani tekshiring.");
+        } else {
+          setPublicLinkErrorCode('FIREBASE_CONFIG_ERROR');
+          setPublicLinkErrorMessage(errMsg);
+        }
+        setPublicLinkLoading(false);
+      }
+    }
+
+    loadLink();
+
+    return () => {
+      isSubscribed = false;
+    };
+  }, [publicLinkSlug]);
 
   // Utility to remove undefined fields before sending to Firestore
   const cleanFirestoreData = (data: Record<string, any>): Record<string, any> => {
@@ -1345,50 +1563,114 @@ export default function App() {
 
   // When accessing a public registration link from Meta Ads
   if (publicLinkSlug) {
-    const matchedLink = registrationLinks.find(
-      l => l.slug.toLowerCase() === publicLinkSlug.toLowerCase() || l.id === publicLinkSlug
-    );
-
-    if (matchedLink) {
-      return (
-        <RegistrationLandingPage 
-          link={matchedLink} 
-          onRegisterLead={handlePublicLeadRegistration} 
-        />
-      );
-    }
-
-    if (loading) {
+    if (publicLinkLoading) {
       return (
         <div className="min-h-screen bg-[#0A1128] flex items-center justify-center p-4 text-white font-sans">
           <div className="flex flex-col items-center gap-3">
             <div className="w-10 h-10 border-4 border-amber-400 border-t-transparent rounded-full animate-spin"></div>
             <p className="font-bold text-sm text-slate-300">MAGISTR sahifasi yuklanmoqda...</p>
+            <p className="text-xs text-slate-500 font-mono">/register/{publicLinkSlug}</p>
           </div>
         </div>
       );
     }
 
+    if (publicMatchedLink && !publicLinkErrorCode) {
+      return (
+        <RegistrationLandingPage 
+          link={publicMatchedLink} 
+          onRegisterLead={handlePublicLeadRegistration} 
+        />
+      );
+    }
+
+    // Link not found, inactive, expired, or permission error
+    const isNotFound = publicLinkErrorCode === 'LINK_NOT_FOUND';
+    const isInactive = publicLinkErrorCode === 'LINK_INACTIVE';
+    const isExpired = publicLinkErrorCode === 'EXPIRED_LINK';
+    const isPermission = publicLinkErrorCode === 'FIREBASE_PERMISSION_DENIED';
+    const isConfig = publicLinkErrorCode === 'FIREBASE_CONFIG_ERROR';
+
     return (
       <div className="min-h-screen bg-[#0A1128] flex items-center justify-center p-4 text-white text-center font-sans">
-        <div className="max-w-md w-full bg-white text-slate-900 rounded-3xl p-8 space-y-4 shadow-2xl">
-          <div className="w-16 h-16 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto">
-            <BookOpen className="w-8 h-8" />
+        <div className="max-w-md w-full bg-white text-slate-900 rounded-3xl p-6 sm:p-8 space-y-4 shadow-2xl">
+          <div className={`w-16 h-16 rounded-2xl flex items-center justify-center mx-auto ${
+            isPermission || isConfig ? 'bg-rose-100 text-rose-600' : 'bg-amber-100 text-amber-600'
+          }`}>
+            {isPermission || isConfig ? <AlertTriangle className="w-8 h-8" /> : <BookOpen className="w-8 h-8" />}
           </div>
+
           <h2 className="text-2xl font-black text-[#0A1128]">MAGISTR Ta'lim Markazi</h2>
-          <p className="text-sm font-semibold text-slate-600">
-            Kechirasiz, ushbu ro‘yxatdan o‘tish havolasi topilmadi yoki muddati yakunlangan.
-          </p>
-          <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl text-xs font-bold text-blue-950">
-            Qo'shimcha ma'lumot uchun: +998 90 123 45 67
+
+          <div className="text-sm font-semibold text-slate-700 space-y-1">
+            {isExpired ? (
+              <p className="text-amber-800 font-bold">Ushbu ro‘yxatdan o‘tish havolasining muddati yakunlangan.</p>
+            ) : isInactive ? (
+              <p className="text-amber-800 font-bold">Ushbu reklama kampaniyasi vaqtincha to‘xtatilgan.</p>
+            ) : isPermission ? (
+              <p className="text-rose-700 font-bold">Ma'lumotlar bazasiga kirish ruxsati berilmadi.</p>
+            ) : isConfig ? (
+              <p className="text-rose-700 font-bold">Firebase serveriga ulanishda xatolik yuz berdi.</p>
+            ) : (
+              <p className="text-slate-600">
+                Kechirasiz, «<span className="font-mono text-indigo-700 font-bold">{publicLinkSlug}</span>» havolasi topilmadi.
+              </p>
+            )}
+            
+            {publicLinkErrorMessage && (
+              <p className="text-xs text-slate-500 font-medium pt-1">
+                {publicLinkErrorMessage}
+              </p>
+            )}
           </div>
-          <a
-            href="/"
-            onClick={() => setPublicLinkSlug(null)}
-            className="inline-block w-full py-3 bg-[#0A1128] text-white font-extrabold text-xs rounded-xl shadow-md hover:bg-slate-800 transition"
-          >
-            Bosh sahifaga o‘tish
-          </a>
+
+          {/* Quick contact banner */}
+          <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl text-xs font-bold text-blue-950 flex items-center justify-center gap-2">
+            <Phone className="w-3.5 h-3.5 text-blue-700" />
+            <span>Markaz bilan bog‘lanish: +998 90 123 45 67</span>
+          </div>
+
+          {/* Technical Diagnostics Collapsible (Requirement 6 & 11) */}
+          <div className="pt-2 border-t border-slate-100 text-left">
+            <button
+              type="button"
+              onClick={() => setShowDebugDetails(!showDebugDetails)}
+              className="text-[11px] font-bold text-slate-400 hover:text-slate-600 flex items-center justify-between w-full py-1 transition"
+            >
+              <span>Texnik ma'lumotlar (Debug)</span>
+              <span className="font-mono text-[10px] uppercase bg-slate-100 px-1.5 py-0.5 rounded text-slate-600 font-bold">
+                {publicLinkErrorCode || 'UNKNOWN'}
+              </span>
+            </button>
+            
+            {showDebugDetails && (
+              <div className="mt-2 p-3 bg-slate-900 text-slate-300 rounded-xl text-[10px] font-mono space-y-1 overflow-x-auto select-all">
+                <div><span className="text-amber-400">Slug:</span> {publicLinkSlug}</div>
+                <div><span className="text-amber-400">Status:</span> {publicLinkErrorCode || 'NOT_FOUND'}</div>
+                <div><span className="text-amber-400">Firebase Project:</span> {resolvedFirebaseConfig.projectId}</div>
+                <div><span className="text-amber-400">Database ID:</span> {resolvedFirebaseConfig.firestoreDatabaseId}</div>
+                <div><span className="text-amber-400">Collection:</span> registration_links</div>
+                <div><span className="text-amber-400">Current Origin:</span> {window.location.origin}</div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <button
+              onClick={() => window.location.reload()}
+              className="w-full py-2.5 bg-slate-100 text-slate-800 font-bold text-xs rounded-xl hover:bg-slate-200 transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Qayta urinish</span>
+            </button>
+            <a
+              href="/"
+              onClick={() => setPublicLinkSlug(null)}
+              className="w-full py-2.5 bg-[#0A1128] text-white font-extrabold text-xs rounded-xl shadow-md hover:bg-slate-800 transition flex items-center justify-center gap-1.5"
+            >
+              <span>Bosh sahifa</span>
+            </a>
+          </div>
         </div>
       </div>
     );

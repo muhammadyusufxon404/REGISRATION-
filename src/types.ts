@@ -113,6 +113,8 @@ export interface RegistrationLink {
   isActive: boolean;           // Faol yoki nofaol
   totalVisits?: number;        // Landing page ko'rishlar soni
   totalSubmissions?: number;   // Jami ro'yxatdan o'tganlar soni
+  clicksCount?: number;        // Alias for visits
+  expiresAt?: string;          // Optional expiration timestamp
 }
 
 export interface TargetologLead {

@@ -30,8 +30,23 @@ import {
 setLogLevel('silent');
 
 // Initialize Firebase for Server with official getFirestore
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const serverFirebaseConfig = {
+  projectId: process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || firebaseConfig.projectId,
+  appId: process.env.VITE_FIREBASE_APP_ID || process.env.FIREBASE_APP_ID || firebaseConfig.appId,
+  apiKey: process.env.VITE_FIREBASE_API_KEY || process.env.FIREBASE_API_KEY || firebaseConfig.apiKey,
+  authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN || process.env.FIREBASE_AUTH_DOMAIN || firebaseConfig.authDomain,
+  firestoreDatabaseId: 
+    process.env.VITE_FIREBASE_DATABASE_ID || 
+    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || 
+    process.env.FIREBASE_DATABASE_ID || 
+    firebaseConfig.firestoreDatabaseId || 
+    "(default)",
+  storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket,
+  messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || process.env.FIREBASE_MESSAGING_SENDER_ID || firebaseConfig.messagingSenderId,
+};
+
+const app = getApps().length > 0 ? getApp() : initializeApp(serverFirebaseConfig);
+const db = getFirestore(app, serverFirebaseConfig.firestoreDatabaseId);
 
 // In-Memory Live Cache of CRM state
 let cachedStudents: Student[] = [];

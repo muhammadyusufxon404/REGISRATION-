@@ -1,6 +1,7 @@
 import express from 'express';
 import http from 'http';
 import path from 'path';
+import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { 
   initializeBotSync, 
@@ -680,8 +681,29 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
+    // Robust dist resolution for Railway container runs
+    const possibleDistPaths = [
+      path.resolve(process.cwd(), 'dist'),
+      path.resolve(__dirname),
+      path.resolve(__dirname, 'dist'),
+      path.resolve(__dirname, '..', 'dist')
+    ];
+    let distPath = path.resolve(process.cwd(), 'dist');
+    for (const p of possibleDistPaths) {
+      if (fs.existsSync(path.join(p, 'index.html'))) {
+        distPath = p;
+        break;
+      }
+    }
+
+    console.log(`[MAGISTR_CRM] Serving static production files from: ${distPath}`);
     app.use(express.static(distPath));
+
+    // Explicit SPA handling for /register routes and direct URLs
+    app.get(['/register', '/register/*', '/register/:slug'], (req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

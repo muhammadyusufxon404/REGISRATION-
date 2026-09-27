@@ -1,12 +1,31 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { initializeFirestore, doc, getDocFromServer, setLogLevel } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import defaultFirebaseConfig from '../firebase-applet-config.json';
 
 // Silence transient internal SDK connection retries
 setLogLevel('silent');
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+// Resolve configuration from Vite environment variables (Railway production) or fallback to applet config
+const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : ({} as Record<string, any>);
+
+export const resolvedFirebaseConfig = {
+  projectId: env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId,
+  appId: env.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId,
+  apiKey: env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || defaultFirebaseConfig.authDomain,
+  firestoreDatabaseId: 
+    env.VITE_FIREBASE_DATABASE_ID || 
+    env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || 
+    defaultFirebaseConfig.firestoreDatabaseId || 
+    "(default)",
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || defaultFirebaseConfig.storageBucket,
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId,
+  databaseURL: env.VITE_FIREBASE_DATABASE_URL || (defaultFirebaseConfig as any).databaseURL || undefined,
+  measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || defaultFirebaseConfig.measurementId || ""
+};
+
+const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
 
 // Initialize Firestore with auto-detect long polling for iframe and sandbox resilience
 export const db = initializeFirestore(
@@ -14,7 +33,7 @@ export const db = initializeFirestore(
   {
     experimentalAutoDetectLongPolling: true,
   },
-  firebaseConfig.firestoreDatabaseId
+  resolvedFirebaseConfig.firestoreDatabaseId
 );
 export const auth = getAuth(app);
 

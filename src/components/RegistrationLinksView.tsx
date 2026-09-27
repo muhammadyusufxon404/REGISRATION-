@@ -179,7 +179,7 @@ export default function RegistrationLinksView({
 
       const current = map.get(key) || { total: 0, yangi: 0, converted: 0 };
       current.total += 1;
-      if (lead.status === '🟡 Yangi murojaat') {
+      if (lead.status === 'Yangi') {
         current.yangi += 1;
       }
       if (lead.status === 'O‘qishga qoldi') {
