@@ -38,8 +38,7 @@ export default function RegistrationLinksView({
   onViewLinkLeads
 }: RegistrationLinksViewProps) {
   const isTargetolog = currentSession.role === 'targetolog';
-  const isBranchAdmin = currentSession.role === 'branch';
-  const isAdmin = currentSession.role === 'superadmin' || isBranchAdmin;
+  const isSuperAdmin = currentSession.role === 'superadmin';
 
   // Filter states
   const [searchQuery, setSearchQuery] = useState('');
@@ -153,8 +152,6 @@ export default function RegistrationLinksView({
         l.targetologistId === currentSession.targetologistId || 
         l.targetologistUsername === currentSession.username
       );
-    } else if (isBranchAdmin && currentSession.branchId) {
-      result = result.filter(l => l.branchId === currentSession.branchId);
     }
 
     // Branch filter
@@ -175,7 +172,7 @@ export default function RegistrationLinksView({
     }
 
     return result;
-  }, [links, isTargetolog, isBranchAdmin, currentSession, selectedBranchFilter, searchQuery]);
+  }, [links, isTargetolog, currentSession, selectedBranchFilter, searchQuery]);
 
   // Aggregate statistics per link
   const linkMetrics = useMemo(() => {
@@ -370,6 +367,15 @@ export default function RegistrationLinksView({
     }));
   }, [branches]);
 
+  // Access check: only superadmin and targetolog are allowed
+  if (!isSuperAdmin && !isTargetolog) {
+    return (
+      <div className="bg-white rounded-2xl p-12 text-center border border-slate-200">
+        <p className="text-slate-600 font-semibold">Ushbu bo‘lim faqat Super Admin va Targetolog uchun ochiq.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       
@@ -477,7 +483,7 @@ export default function RegistrationLinksView({
         </div>
 
         <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
-          {!isBranchAdmin && (
+          {isSuperAdmin && (
             <div className="flex items-center gap-1.5 shrink-0">
               <span className="text-xs font-bold text-slate-500 flex items-center gap-1">
                 <Building2 className="w-3.5 h-3.5 text-indigo-600" />

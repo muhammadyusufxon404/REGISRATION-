@@ -282,9 +282,15 @@ export default function App() {
 
   useEffect(() => {
     if (session?.role === 'targetolog') {
-      setActiveMainTab('targetolog_lidlari');
+      if (activeMainTab !== 'targetolog_lidlari' && activeMainTab !== 'targetolog_linklari') {
+        setActiveMainTab('targetolog_lidlari');
+      }
+    } else if (session?.role === 'branch') {
+      if (activeMainTab === 'targetolog_linklari') {
+        setActiveMainTab('murojaatlar');
+      }
     }
-  }, [session]);
+  }, [session, activeMainTab]);
 
   // Real-time clock state
   const [currentTime, setCurrentTime] = useState<string>("");
@@ -1890,19 +1896,21 @@ export default function App() {
                   )}
                 </button>
 
-                <button
-                  onClick={() => setActiveMainTab('targetolog_linklari')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
-                    activeMainTab === 'targetolog_linklari'
-                      ? 'bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 shadow-2xs'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                  id="nav-targetolog-linklari-admin"
-                >
-                  <LinkIcon className="w-4 h-4 text-indigo-600" />
-                  <span>Ro‘yxatdan o‘tish linklari</span>
-                  <span className="pill bg-indigo-100 text-indigo-700">{registrationLinks.length}</span>
-                </button>
+                {session.role === 'superadmin' && (
+                  <button
+                    onClick={() => setActiveMainTab('targetolog_linklari')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+                      activeMainTab === 'targetolog_linklari'
+                        ? 'bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 shadow-2xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                    id="nav-targetolog-linklari-admin"
+                  >
+                    <LinkIcon className="w-4 h-4 text-indigo-600" />
+                    <span>Ro‘yxatdan o‘tish linklari</span>
+                    <span className="pill bg-indigo-100 text-indigo-700">{registrationLinks.length}</span>
+                  </button>
+                )}
 
                 <button
                   onClick={() => setActiveMainTab('eslatmalar')}
@@ -2018,7 +2026,7 @@ export default function App() {
 
         {/* Dynamic Page Views Container */}
         <main className="flex-1 p-4 md:p-6 space-y-6 overflow-y-auto">
-          {activeMainTab === 'targetolog_linklari' ? (
+          {activeMainTab === 'targetolog_linklari' && (session.role === 'superadmin' || session.role === 'targetolog') ? (
             <section className="animate-fade-in space-y-4">
               <RegistrationLinksView 
                 links={registrationLinks}
@@ -2039,7 +2047,11 @@ export default function App() {
                 branches={branches}
                 currentSession={session}
                 registrationLinks={registrationLinks}
-                onNavigateToLinks={() => setActiveMainTab('targetolog_linklari')}
+                onNavigateToLinks={
+                  (session.role === 'superadmin' || session.role === 'targetolog')
+                    ? () => setActiveMainTab('targetolog_linklari')
+                    : undefined
+                }
                 onAddLead={handleAddTargetologLead}
                 onUpdateLead={handleUpdateTargetologLead}
                 onDeleteLead={handleDeleteTargetologLead}
