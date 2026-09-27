@@ -910,9 +910,14 @@ export default function App() {
 
       await setDoc(doc(db, 'registration_links', id), cleanFirestoreData(newLink));
       return true;
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error creating registration link:", err);
-      handleFirestoreError(err, OperationType.CREATE, 'registration_links');
+      const errStr = err?.message || String(err);
+      if (errStr.includes('exceeds the maximum allowed size') || errStr.includes('1,048,576 bytes')) {
+        alert("Xatolik: Tanlangan banner rasmining hajmi juda katta bo'lganligi sababli saqlanmadi (baza cheklovi 1MB). Iltimos, boshqa rasm tanlang yoki standart bannerdan foydalaning.");
+      } else {
+        alert("Link yaratishda xatolik yuz berdi: " + errStr);
+      }
       return false;
     }
   };
@@ -924,9 +929,14 @@ export default function App() {
     try {
       await updateDoc(doc(db, 'registration_links', id), cleanFirestoreData(data));
       return true;
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error updating registration link:", err);
-      handleFirestoreError(err, OperationType.UPDATE, `registration_links/${id}`);
+      const errStr = err?.message || String(err);
+      if (errStr.includes('exceeds the maximum allowed size') || errStr.includes('1,048,576 bytes')) {
+        alert("Xatolik: Banner rasmining hajmi juda katta bo'lganligi sababli saqlanmadi. Iltimos, kichikroq rasm tanlang.");
+      } else {
+        alert("Linkni yangilashda xatolik yuz berdi: " + errStr);
+      }
       return false;
     }
   };

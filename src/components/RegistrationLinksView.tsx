@@ -4,7 +4,7 @@ import {
   Link as LinkIcon, Plus, Copy, Check, ExternalLink, Trash2, Edit, 
   Search, Filter, Sparkles, Building2, BookOpen, Calendar, 
   TrendingUp, Users, CheckCircle2, AlertCircle, Eye, Power, Image as ImageIcon,
-  Upload, X, ArrowUpRight
+  Upload, X, ArrowUpRight, Loader2
 } from 'lucide-react';
 import defaultPromoBanner from '../assets/images/magistr_promo_banner_1790488526595.jpg';
 import defaultIeltsBanner from '../assets/images/magistr_ielts_banner_1790488540012.jpg';
@@ -12,6 +12,7 @@ import ModalOverlay from './ModalOverlay';
 import ConfirmModal from './ConfirmModal';
 import ImagePreviewModal from './ImagePreviewModal';
 import PortalSelect from './PortalSelect';
+import { compressImageToDataUrl } from '../utils/imageCompressor';
 
 interface RegistrationLinksViewProps {
   links: RegistrationLink[];
@@ -61,6 +62,7 @@ export default function RegistrationLinksView({
   const [formBannerUrl, setFormBannerUrl] = useState('');
   const [formCustomUrl, setFormCustomUrl] = useState('');
   const [formError, setFormError] = useState('');
+  const [isCompressingImage, setIsCompressingImage] = useState(false);
 
   // Auto-generate slug from title
   const generateSlug = (text: string) => {
@@ -90,6 +92,7 @@ export default function RegistrationLinksView({
     setFormBannerUrl(defaultIeltsBanner);
     setFormCustomUrl('');
     setFormError('');
+    setIsCompressingImage(false);
     setShowCreateModal(true);
   };
 
@@ -101,6 +104,7 @@ export default function RegistrationLinksView({
     setFormBranchId(link.branchId);
     setFormSlug(link.slug);
     setFormBannerUrl(link.bannerUrl || '');
+    setIsCompressingImage(false);
     if (link.bannerUrl === defaultIeltsBanner) {
       setFormBannerType('preset_ielts');
     } else if (link.bannerUrl === defaultPromoBanner) {
@@ -115,24 +119,28 @@ export default function RegistrationLinksView({
     setShowCreateModal(true);
   };
 
-  // Image Upload handler (Base64)
-  const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Image Upload handler with client-side canvas compression (keeps under 150KB for Firestore)
+  const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 2 * 1024 * 1024) {
-      alert("Rasm hajmi juda katta (maksimal 2MB). Iltimos kichikroq rasm tanlang.");
+    if (file.size > 15 * 1024 * 1024) {
+      alert("Fayl hajmi juda katta (maksimal 15MB). Iltimos, kichikroq fayl tanlang.");
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setFormBannerUrl(reader.result);
-        setFormBannerType('upload');
-      }
-    };
-    reader.readAsDataURL(file);
+    setIsCompressingImage(true);
+    setFormError('');
+    try {
+      const compressedDataUrl = await compressImageToDataUrl(file, 1200, 675, 0.78);
+      setFormBannerUrl(compressedDataUrl);
+      setFormBannerType('upload');
+    } catch (err) {
+      console.error("Image compression failed:", err);
+      setFormError("Rasmni yuklash va siqishda xatolik yuz berdi. Iltimos qayta urinib ko'ring.");
+    } finally {
+      setIsCompressingImage(false);
+    }
   };
 
   // Filtered links accessible to the user
@@ -285,6 +293,12 @@ export default function RegistrationLinksView({
       finalBannerUrl = formCustomUrl.trim();
     } else if (formBannerType === 'preset_ielts') {
       finalBannerUrl = defaultIeltsBanner;
+    }
+
+    // Safety check: ensure banner data size stays well within Firestore's 1MB document limit
+    if (finalBannerUrl && finalBannerUrl.length > 600 * 1024) {
+      setFormError("Banner rasmi hajmi juda katta (600KB dan ortiq). Iltimos, boshqa rasm yuklang yoki standart bannerdan foydalaning.");
+      return;
     }
 
     setIsSubmitting(true);
@@ -834,13 +848,23 @@ export default function RegistrationLinksView({
               </div>
 
               {/* Custom File Upload Option */}
-              <div className="pt-1 flex items-center gap-2">
-                <label className="flex-1 py-2 px-3 border border-dashed border-slate-300 hover:border-indigo-500 rounded-xl bg-slate-50 hover:bg-indigo-50/30 text-slate-600 hover:text-indigo-600 text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>O'z rasmingizni yuklash (max 2MB)</span>
+              <div className="pt-1 flex flex-col gap-1.5">
+                <label className="flex-1 py-2.5 px-3 border border-dashed border-slate-300 hover:border-indigo-500 rounded-xl bg-slate-50 hover:bg-indigo-50/30 text-slate-600 hover:text-indigo-600 text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer">
+                  {isCompressingImage ? (
+                    <>
+                      <Loader2 className="w-4 h-4 text-indigo-600 animate-spin" />
+                      <span className="text-indigo-600 font-extrabold">Rasm siqilmoqda va tayyorlanmoqda...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>O'z rasmingizni yuklash (avtomatik optimallashtiriladi)</span>
+                    </>
+                  )}
                   <input 
                     type="file" 
                     accept="image/*" 
+                    disabled={isCompressingImage}
                     onChange={handleImageFileUpload}
                     className="hidden" 
                   />
@@ -850,8 +874,8 @@ export default function RegistrationLinksView({
               {formBannerType === 'upload' && formBannerUrl && (
                 <div className="relative rounded-xl overflow-hidden border border-slate-200 aspect-16/9 bg-slate-100 max-h-36">
                   <img src={formBannerUrl} alt="Uploaded preview" className="w-full h-full object-cover" />
-                  <span className="absolute top-2 left-2 bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5 rounded">
-                    Yuklangan rasm faol
+                  <span className="absolute top-2 left-2 bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5 rounded shadow">
+                    Yuklangan rasm faol (Optimallashtirilgan)
                   </span>
                 </div>
               )}
