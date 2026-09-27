@@ -50,10 +50,57 @@ export const DEFAULT_ADMIN_CONFIG: SuperAdminConfig = {
 };
 
 export interface AuthSession {
-  role: 'superadmin' | 'branch';
+  role: 'superadmin' | 'branch' | 'targetolog';
   username: string;
   branchId?: string;
   branchName?: string;
+  targetologistId?: string;
+  targetologistName?: string;
+}
+
+export interface Targetologist {
+  id: string;          // e.g., 'targ-1001'
+  name: string;        // Ism-familiya
+  username: string;    // Login
+  password: string;    // Parol
+  isActive: boolean;
+  createdAt: string;   // YYYY-MM-DD
+  phone?: string;
+}
+
+export type TargetologLeadStatus = 
+  | 'Yangi'
+  | 'O‘qishga qoldi'
+  | 'Rad etdi'
+  | 'Keyinroq keladi'
+  | 'Ko‘tarmadi';
+
+export const TARGETOLOG_LEAD_STATUSES: TargetologLeadStatus[] = [
+  'Yangi',
+  'O‘qishga qoldi',
+  'Rad etdi',
+  'Keyinroq keladi',
+  'Ko‘tarmadi'
+];
+
+export interface TargetologLead {
+  id: string;                  // TL-1001
+  name: string;                // Ism (majburiy)
+  phone: string;               // Telefon raqami (majburiy)
+  subject: string;             // Fan (majburiy)
+  branchId: string;            // Biriktirilgan filial ID (majburiy)
+  branchName: string;          // Biriktirilgan filial nomi (majburiy)
+  comment?: string;            // Izoh (ixtiyoriy)
+  createdAt: string;           // ISO date-time
+  date: string;                // YYYY-MM-DD
+  status: TargetologLeadStatus;// Status
+  targetologistId: string;     // Targetolog ID
+  targetologistName: string;   // Targetolog ismi
+  targetologistUsername?: string;
+  adminCallStatus?: string;    // Qo'ng'iroq holati
+  adminComment?: string;       // Admin izohi suhbatdan keyin
+  convertedStudentId?: string; // Asosiy bazaga o'tgan bo'lsa STD ID
+  convertedAt?: string;
 }
 
 export type CallStatus = 
@@ -85,6 +132,8 @@ export interface Student {
   comment?: string;    // Sharh / Izoh
   branchId?: string;   // Filial ID (agar yo'q bo'lsa avtomatik guliston1)
   branchName?: string; // Filial nomi
+  targetologistId?: string; // Agar targetolog lididan kelgan bo'lsa
+  targetologistName?: string; // Targetolog ismi
 
   // Backward-compatibility properties
   parentPhone?: string;

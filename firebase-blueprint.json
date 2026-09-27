@@ -232,6 +232,98 @@
         }
       },
       "required": ["id", "name", "telegramId", "role", "active", "createdAt"]
+    },
+    "Targetologist": {
+      "title": "Targetologist",
+      "description": "Targetologist user account for adding Instagram leads",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the targetologist"
+        },
+        "name": {
+          "type": "string",
+          "description": "Full name of the targetologist"
+        },
+        "username": {
+          "type": "string",
+          "description": "Login username"
+        },
+        "password": {
+          "type": "string",
+          "description": "Login password"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Account active status"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Account creation date"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Contact phone number"
+        }
+      },
+      "required": ["id", "name", "username", "password", "isActive", "createdAt"]
+    },
+    "TargetologLead": {
+      "title": "TargetologLead",
+      "description": "Leads acquired by targetologists from Instagram campaigns",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique lead identifier"
+        },
+        "name": {
+          "type": "string",
+          "description": "Lead student name"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Lead phone number"
+        },
+        "subject": {
+          "type": "string",
+          "description": "Target study subject"
+        },
+        "comment": {
+          "type": "string",
+          "description": "Optional notes or details"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp when lead was submitted"
+        },
+        "date": {
+          "type": "string",
+          "description": "Submission date YYYY-MM-DD"
+        },
+        "status": {
+          "type": "string",
+          "description": "Status: Yangi, O‘qishga qoldi, Rad etdi, Keyinroq keladi, Ko‘tarmadi"
+        },
+        "targetologistId": {
+          "type": "string",
+          "description": "ID of the targetologist who entered the lead"
+        },
+        "targetologistName": {
+          "type": "string",
+          "description": "Name of the targetologist who entered the lead"
+        },
+        "branchId": {
+          "type": "string",
+          "description": "Branch identifier"
+        },
+        "branchName": {
+          "type": "string",
+          "description": "Branch display name"
+        }
+      },
+      "required": ["id", "name", "phone", "subject", "branchId", "branchName", "status", "targetologistId", "targetologistName", "createdAt"]
     }
   },
   "firestore": {
@@ -254,6 +346,14 @@
     "telegram_users/{userId}": {
       "schema": "TelegramUser",
       "description": "Authorized Telegram users collection for multi-leader CRM bot access"
+    },
+    "targetologists/{targetologistId}": {
+      "schema": "Targetologist",
+      "description": "Targetologists accounts collection"
+    },
+    "targetolog_leads/{leadId}": {
+      "schema": "TargetologLead",
+      "description": "Targetologist leads from Instagram campaigns"
     }
   }
 }

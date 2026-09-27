@@ -78,5 +78,38 @@ service cloud.firestore {
       allow create, update: if isValidId(userId) && isValidTelegramUser(incoming());
       allow delete: if isValidId(userId);
     }
+
+    function isValidTargetologist(data) {
+      return data.keys().hasAll(['id', 'name', 'username', 'password', 'isActive'])
+        && data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.username is string && data.username.size() > 0 && data.username.size() <= 100
+        && data.password is string && data.password.size() > 0 && data.password.size() <= 100
+        && data.isActive is bool;
+    }
+
+    // Targetologists user accounts collection rules
+    match /targetologists/{targetologistId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(targetologistId) && isValidTargetologist(incoming());
+      allow delete: if isValidId(targetologistId);
+    }
+
+    function isValidTargetologLead(data) {
+      return data.keys().hasAll(['id', 'name', 'phone', 'subject', 'status', 'branchId'])
+        && data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.phone is string && data.phone.size() > 0 && data.phone.size() <= 64
+        && data.subject is string && data.subject.size() > 0 && data.subject.size() <= 200
+        && data.branchId is string && data.branchId.size() > 0 && data.branchId.size() <= 128
+        && data.status is string && data.status.size() > 0 && data.status.size() <= 100;
+    }
+
+    // Targetologist Leads collection rules
+    match /targetolog_leads/{leadId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(leadId) && isValidTargetologLead(incoming());
+      allow delete: if isValidId(leadId);
+    }
   }
 }

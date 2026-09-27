@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { Branch, AuthSession, SuperAdminConfig, DEFAULT_ADMIN_CONFIG } from '../types';
+import { Branch, AuthSession, SuperAdminConfig, DEFAULT_ADMIN_CONFIG, Targetologist } from '../types';
 import { 
   Lock, User, KeyRound, Eye, EyeOff, ShieldCheck, 
-  Building2, AlertTriangle, BookOpen, ArrowRight, X
+  Building2, AlertTriangle, BookOpen, ArrowRight, X, Target
 } from 'lucide-react';
 
 interface AuthLoginModalProps {
   isOpen: boolean;
   onLoginSuccess: (session: AuthSession) => void;
   branches: Branch[];
+  targetologists?: Targetologist[];
   adminConfig?: SuperAdminConfig;
   onClose?: () => void;
 }
@@ -17,6 +18,7 @@ export default function AuthLoginModal({
   isOpen,
   onLoginSuccess,
   branches,
+  targetologists = [],
   adminConfig,
   onClose
 }: AuthLoginModalProps) {
@@ -76,7 +78,43 @@ export default function AuthLoginModal({
       return;
     }
 
-    // 3. Fallback check for default guliston1 if branches not loaded yet
+    // 3. Check Targetologists
+    const matchingTargetologist = targetologists.find(
+      t => t.username.toLowerCase() === cleanUser
+    );
+
+    if (matchingTargetologist) {
+      if (matchingTargetologist.password !== cleanPass) {
+        setErrorMessage("Parol noto'g'ri! Iltimos, tekshirib qayta kiriting.");
+        return;
+      }
+
+      if (!matchingTargetologist.isActive) {
+        setErrorMessage("Ushbu targetolog hisobi faol emas (deaktivatsiya qilingan). Adminga murojaat qiling.");
+        return;
+      }
+
+      onLoginSuccess({
+        role: 'targetolog',
+        username: matchingTargetologist.username,
+        targetologistId: matchingTargetologist.id,
+        targetologistName: matchingTargetologist.name
+      });
+      return;
+    }
+
+    // 4. Fallback check for default targetolog if targetologists not loaded yet
+    if (cleanUser === 'targetolog' && cleanPass === '7777') {
+      onLoginSuccess({
+        role: 'targetolog',
+        username: 'targetolog',
+        targetologistId: 'targ-default',
+        targetologistName: 'Bosh Targetolog'
+      });
+      return;
+    }
+
+    // 5. Fallback check for default guliston1 if branches not loaded yet
     if (cleanUser === 'guliston1' && cleanPass === '7777') {
       onLoginSuccess({
         role: 'branch',

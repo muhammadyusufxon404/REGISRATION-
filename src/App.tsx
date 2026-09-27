@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES, Reminder, 
-  Branch, AuthSession, SuperAdminConfig, DEFAULT_BRANCH_ID, DEFAULT_BRANCH_NAME, DEFAULT_ADMIN_CONFIG
+  Branch, AuthSession, SuperAdminConfig, DEFAULT_BRANCH_ID, DEFAULT_BRANCH_NAME, DEFAULT_ADMIN_CONFIG,
+  Targetologist, TargetologLead, TargetologLeadStatus
 } from './types';
 import { INITIAL_STUDENTS, INITIAL_REMINDERS } from './initialData';
 import ExcelTable from './components/ExcelTable';
@@ -10,9 +11,10 @@ import RemindersSection from './components/RemindersSection';
 import BranchManagementModal from './components/BranchManagementModal';
 import AuthLoginModal from './components/AuthLoginModal';
 import DailyReportModal from './components/DailyReportModal';
+import TargetologLeadsView from './components/TargetologLeadsView';
 import { 
   FileSpreadsheet, UserPlus, X, Calendar, User, Phone, Check, UserCheck, Clock, Trash2, Cloud, CloudOff, Loader2, BookOpen, GraduationCap, Tag, AlertTriangle, Download, RefreshCw, ShieldCheck, Lock, LogOut, Bell,
-  Building2, ChevronDown, Sparkles, Share2, Bot
+  Building2, ChevronDown, Sparkles, Share2, Bot, Target
 } from 'lucide-react';
 import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -27,6 +29,8 @@ export default function App() {
   const [students, setStudents] = useState<Student[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [targetologLeads, setTargetologLeads] = useState<TargetologLead[]>([]);
+  const [targetologists, setTargetologists] = useState<Targetologist[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [dbStatus, setDbStatus] = useState<'connecting' | 'online' | 'offline'>('connecting');
 
@@ -103,10 +107,16 @@ export default function App() {
     if (newSession.role === 'superadmin') {
       setIsAdminLoggedIn(true);
       sessionStorage.setItem('magistr_admin_logged_in', 'true');
+      setActiveMainTab('murojaatlar');
+    } else if (newSession.role === 'targetolog') {
+      setIsAdminLoggedIn(false);
+      sessionStorage.removeItem('magistr_admin_logged_in');
+      setActiveMainTab('targetolog_lidlari');
     } else {
       setIsAdminLoggedIn(false);
       sessionStorage.removeItem('magistr_admin_logged_in');
       setSelectedBranchFilter(newSession.branchId || DEFAULT_BRANCH_ID);
+      setActiveMainTab('murojaatlar');
     }
     setShowAuthModal(false);
   };
@@ -172,7 +182,15 @@ export default function App() {
   // Top Statistics & Reminders Filter state
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('all');
   const [showRemindersPanel, setShowRemindersPanel] = useState<boolean>(true);
-  const [activeMainTab, setActiveMainTab] = useState<'murojaatlar' | 'eslatmalar'>('murojaatlar');
+  const [activeMainTab, setActiveMainTab] = useState<'murojaatlar' | 'eslatmalar' | 'targetolog_lidlari'>(() => {
+    return session?.role === 'targetolog' ? 'targetolog_lidlari' : 'murojaatlar';
+  });
+
+  useEffect(() => {
+    if (session?.role === 'targetolog') {
+      setActiveMainTab('targetolog_lidlari');
+    }
+  }, [session]);
 
   // Real-time clock state
   const [currentTime, setCurrentTime] = useState<string>("");
@@ -315,6 +333,279 @@ export default function App() {
 
     return () => unsub();
   }, []);
+
+  // Load and listen to Firestore real-time updates for Targetolog Leads
+  useEffect(() => {
+    const colRef = collection(db, 'targetolog_leads');
+    const unsubscribe = onSnapshot(colRef, (snapshot) => {
+      const list: TargetologLead[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ ...docSnap.data(), id: docSnap.id } as TargetologLead);
+      });
+      // Sort newest first
+      list.sort((a, b) => {
+        const timeA = new Date(a.createdAt || a.date).getTime();
+        const timeB = new Date(b.createdAt || b.date).getTime();
+        return timeB - timeA;
+      });
+      setTargetologLeads(list);
+    }, (error) => {
+      console.error("Firestore targetolog_leads subscription error: ", error);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Load and listen to Firestore real-time updates for Targetologists
+  useEffect(() => {
+    const colRef = collection(db, 'targetologists');
+    const unsubscribe = onSnapshot(colRef, async (snapshot) => {
+      const list: Targetologist[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ ...docSnap.data(), id: docSnap.id } as Targetologist);
+      });
+
+      if (list.length === 0) {
+        const defaultTargetologist: Targetologist = {
+          id: 'targ-1',
+          name: 'Bosh Targetolog',
+          username: 'targetolog',
+          password: '7777',
+          isActive: true,
+          createdAt: new Date().toISOString().split('T')[0]
+        };
+        try {
+          await setDoc(doc(db, 'targetologists', 'targ-1'), defaultTargetologist);
+        } catch (e) {
+          console.error("Default targetologist initialization error:", e);
+        }
+        setTargetologists([defaultTargetologist]);
+      } else {
+        setTargetologists(list);
+      }
+    }, (error) => {
+      console.error("Firestore targetologists subscription error: ", error);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Utility to remove undefined fields before sending to Firestore
+  const cleanFirestoreData = (data: Record<string, any>): Record<string, any> => {
+    const result: Record<string, any> = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (value !== undefined) {
+        result[key] = value;
+      }
+    }
+    return result;
+  };
+
+  // Targetolog Leads CRUD Handlers
+  const handleAddTargetologLead = async (
+    data: Omit<TargetologLead, 'id' | 'createdAt' | 'status' | 'date'>
+  ): Promise<boolean> => {
+    try {
+      const nowIso = new Date().toISOString();
+      const todayYMD = nowIso.split('T')[0];
+      const leadId = `TL-${Date.now()}`;
+
+      if (!data.branchId) {
+        alert("Filialni tanlang! Filialsiz lid saqlanmaydi.");
+        return false;
+      }
+
+      const branchId = data.branchId;
+      const bObj = branches.find(b => b.id === branchId);
+      const branchName = data.branchName || bObj?.name || branchId;
+
+      const newLead: Record<string, any> = {
+        id: leadId,
+        name: data.name.trim(),
+        phone: data.phone.trim(),
+        subject: data.subject.trim(),
+        branchId,
+        branchName,
+        createdAt: nowIso,
+        date: todayYMD,
+        status: 'Yangi',
+        targetologistId: data.targetologistId,
+        targetologistName: data.targetologistName,
+        targetologistUsername: data.targetologistUsername || ''
+      };
+      if (data.comment && data.comment.trim()) {
+        newLead.comment = data.comment.trim();
+      }
+
+      await setDoc(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(newLead));
+      return true;
+    } catch (err) {
+      console.error("Error adding targetolog lead:", err);
+      handleFirestoreError(err, OperationType.CREATE, 'targetolog_leads');
+      return false;
+    }
+  };
+
+  const handleUpdateTargetologLead = async (
+    id: string, 
+    fields: Partial<TargetologLead>
+  ): Promise<boolean> => {
+    try {
+      const cleanedFields = cleanFirestoreData(fields);
+      await updateDoc(doc(db, 'targetolog_leads', id), cleanedFields);
+      return true;
+    } catch (err) {
+      console.error("Error updating targetolog lead:", err);
+      handleFirestoreError(err, OperationType.UPDATE, `targetolog_leads/${id}`);
+      return false;
+    }
+  };
+
+  const handleDeleteTargetologLead = async (id: string): Promise<boolean> => {
+    try {
+      await deleteDoc(doc(db, 'targetolog_leads', id));
+      return true;
+    } catch (err) {
+      console.error("Error deleting targetolog lead:", err);
+      handleFirestoreError(err, OperationType.DELETE, `targetolog_leads/${id}`);
+      return false;
+    }
+  };
+
+  const handleAdminSetStatus = async (
+    leadId: string, 
+    status: TargetologLeadStatus, 
+    adminComment?: string
+  ): Promise<boolean> => {
+    try {
+      const updateData: Record<string, any> = {
+        status
+      };
+      if (adminComment && adminComment.trim()) {
+        updateData.adminComment = adminComment.trim();
+      }
+      await updateDoc(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(updateData));
+      return true;
+    } catch (err) {
+      console.error("Error updating targetolog lead status:", err);
+      handleFirestoreError(err, OperationType.UPDATE, `targetolog_leads/${leadId}`);
+      return false;
+    }
+  };
+
+  const handleConvertTargetologLeadToStudent = async (
+    lead: TargetologLead, 
+    branchId: string, 
+    adminComment?: string
+  ): Promise<boolean> => {
+    try {
+      const maxIdValue = students.reduce((max, s) => {
+        const parts = s.id.split('-');
+        const num = parts[1] ? parseInt(parts[1], 10) : 1000;
+        return num > max ? num : max;
+      }, 1000);
+
+      const generatedId = `STD-${maxIdValue + 1}`;
+      // CRITICAL: Keep the lead's chosen branchId and branchName in conversion
+      const targetBranchId = lead.branchId || branchId || DEFAULT_BRANCH_ID;
+      const branchInfo = getActiveBranchInfo(targetBranchId);
+      const nowIso = new Date().toISOString();
+      const todayYMD = nowIso.split('T')[0];
+
+      // 1. Create student in main students collection
+      const freshStudent: Record<string, any> = {
+        id: generatedId,
+        name: lead.name || '',
+        age: 16,
+        phone: lead.phone || '',
+        phone2: lead.phone || '',
+        subject: lead.subject || '',
+        teacher: '',
+        group: '',
+        regDate: todayYMD,
+        registeredAt: nowIso,
+        source: 'Instagram / Targetolog',
+        callStatus: '🟢 Keladi',
+        callComment: adminComment && adminComment.trim() ? adminComment.trim() : "Targetolog lidi orqali o'qishga qoldi",
+        status: '🟢 O‘qishga qoldi',
+        comment: lead.comment ? `[Targetolog: ${lead.targetologistName}]: ${lead.comment}` : `[Targetolog: ${lead.targetologistName}]`,
+        branchId: branchInfo.id,
+        branchName: branchInfo.name,
+        targetologistId: lead.targetologistId,
+        targetologistName: lead.targetologistName
+      };
+
+      await setDoc(doc(db, 'students', generatedId), cleanFirestoreData(freshStudent));
+
+      // 2. Update status in targetolog_leads collection (without passing undefined)
+      const leadUpdatePayload: Record<string, any> = {
+        status: 'O‘qishga qoldi',
+        convertedStudentId: generatedId,
+        convertedAt: nowIso,
+        branchId: branchInfo.id,
+        branchName: branchInfo.name
+      };
+      if (adminComment && adminComment.trim()) {
+        leadUpdatePayload.adminComment = adminComment.trim();
+      }
+
+      await updateDoc(doc(db, 'targetolog_leads', lead.id), cleanFirestoreData(leadUpdatePayload));
+
+      return true;
+    } catch (err) {
+      console.error("Error converting targetolog lead to student:", err);
+      handleFirestoreError(err, OperationType.WRITE, 'targetolog_leads_convert');
+      return false;
+    }
+  };
+
+  // Targetologists Accounts CRUD Handlers
+  const handleAddTargetologist = async (
+    data: Omit<Targetologist, 'id' | 'createdAt'>
+  ): Promise<boolean> => {
+    try {
+      const cleanUser = data.username.trim().toLowerCase();
+      const existing = targetologists.find(t => t.username.toLowerCase() === cleanUser);
+      if (existing) {
+        alert(`"${cleanUser}" loginli targetolog allaqachon mavjud! Boshqa login tanlang.`);
+        return false;
+      }
+      const id = cleanUser.replace(/[^a-z0-9_-]/g, '') || `targ-${Date.now()}`;
+      const newTarg: Targetologist = {
+        ...data,
+        id,
+        createdAt: new Date().toISOString().split('T')[0]
+      };
+      await setDoc(doc(db, 'targetologists', id), newTarg);
+      return true;
+    } catch (err) {
+      console.error("Error adding targetologist:", err);
+      handleFirestoreError(err, OperationType.CREATE, 'targetologists');
+      return false;
+    }
+  };
+
+  const handleUpdateTargetologist = async (id: string, data: Partial<Targetologist>): Promise<boolean> => {
+    try {
+      await updateDoc(doc(db, 'targetologists', id), data);
+      return true;
+    } catch (err) {
+      console.error("Error updating targetologist:", err);
+      handleFirestoreError(err, OperationType.UPDATE, `targetologists/${id}`);
+      return false;
+    }
+  };
+
+  const handleDeleteTargetologist = async (id: string): Promise<boolean> => {
+    try {
+      await deleteDoc(doc(db, 'targetologists', id));
+      return true;
+    } catch (err) {
+      console.error("Error deleting targetologist:", err);
+      handleFirestoreError(err, OperationType.DELETE, `targetologists/${id}`);
+      return false;
+    }
+  };
 
   // Branch CRUD handlers
   const handleAddBranch = async (data: Omit<Branch, 'id' | 'createdAt'>): Promise<boolean> => {
@@ -858,6 +1149,17 @@ export default function App() {
   }).length;
 
   const activeRemindersCount = activeManualCount + activeStudentCount;
+  
+  // Isolated targetologist leads per branch for branch admin
+  const visibleTargetologLeads = useMemo(() => {
+    if (!session) return [];
+    if (session.role === 'branch' && session.branchId) {
+      return targetologLeads.filter(l => (l.branchId || DEFAULT_BRANCH_ID) === session.branchId);
+    }
+    return targetologLeads;
+  }, [targetologLeads, session]);
+
+  const unhandledTargetologCount = visibleTargetologLeads.filter(l => l.status === 'Yangi').length;
 
   // When entering the site, require login & password first before showing anything
   if (!session) {
@@ -866,6 +1168,7 @@ export default function App() {
         <AuthLoginModal
           isOpen={true}
           branches={branches}
+          targetologists={targetologists}
           adminConfig={adminConfig}
           onLoginSuccess={handleLoginSuccess}
         />
@@ -882,7 +1185,7 @@ export default function App() {
         {/* Top Header Bar */}
         <header className="px-4 md:px-6 py-3 border-b border-slate-200 bg-white/95 backdrop-blur-md flex flex-wrap justify-between items-center gap-4 sticky top-0 z-20 shadow-2xs">
           
-          {/* Left Side: Brand, Filial badge, & Main Navigation Tabs */}
+          {/* Left Side: Brand, Identity badge, & Main Navigation Tabs */}
           <div className="flex flex-wrap items-center gap-3 md:gap-4">
             {/* Brand Logo */}
             <div className="font-bold tracking-tight text-lg flex items-center gap-2 text-slate-900 pr-3 border-r border-slate-200">
@@ -892,8 +1195,20 @@ export default function App() {
               <span className="font-mono text-base tracking-wider font-extrabold text-slate-900">MAGISTR CRM</span>
             </div>
 
-            {/* Branch Identity & Switcher */}
-            {session.role === 'superadmin' ? (
+            {/* Role / Branch Identity & Switcher */}
+            {session.role === 'targetolog' ? (
+              <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-200 px-3 py-1 rounded-xl shadow-2xs">
+                <Target className="w-4 h-4 text-indigo-600 shrink-0" />
+                <div>
+                  <div className="text-xs font-black text-indigo-950 leading-tight">
+                    {session.targetologistName || 'Bosh Targetolog'}
+                  </div>
+                  <div className="text-[10px] text-indigo-600 font-mono">
+                    Login: {session.username} (Targetolog)
+                  </div>
+                </div>
+              </div>
+            ) : session.role === 'superadmin' ? (
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-1.5 bg-slate-100 px-2 py-1 rounded-xl border border-slate-200">
                   <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -936,51 +1251,98 @@ export default function App() {
             )}
 
             {/* Nav Tabs */}
-            <nav className="flex items-center gap-2">
-              <button
-                onClick={() => setActiveMainTab('murojaatlar')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
-                  activeMainTab === 'murojaatlar'
-                    ? 'bg-blue-50 text-blue-600 font-bold border border-blue-200 shadow-2xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-                id="nav-murojaatlar"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-blue-600" />
-                <span>Murojaatlar</span>
-                <span className="pill pill-blue">{visibleStudents.length}</span>
-              </button>
+            {session.role === 'targetolog' ? (
+              <nav className="flex items-center gap-2">
+                <button
+                  onClick={() => setActiveMainTab('targetolog_lidlari')}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-2xs flex items-center gap-2"
+                >
+                  <Target className="w-4 h-4 text-indigo-600" />
+                  <span>Targetolog lidlari</span>
+                  <span className="pill bg-indigo-100 text-indigo-800 font-mono">
+                    {targetologLeads.filter(l => l.targetologistId === session.targetologistId || l.targetologistUsername === session.username).length}
+                  </span>
+                </button>
+              </nav>
+            ) : (
+              <nav className="flex items-center gap-2">
+                <button
+                  onClick={() => setActiveMainTab('murojaatlar')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+                    activeMainTab === 'murojaatlar'
+                      ? 'bg-blue-50 text-blue-600 font-bold border border-blue-200 shadow-2xs'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                  id="nav-murojaatlar"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-blue-600" />
+                  <span>Murojaatlar</span>
+                  <span className="pill pill-blue">{visibleStudents.length}</span>
+                </button>
 
-              <button
-                onClick={() => setActiveMainTab('eslatmalar')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
-                  activeMainTab === 'eslatmalar'
-                    ? 'bg-blue-50 text-blue-600 font-bold border border-blue-200 shadow-2xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-                id="nav-eslatmalar"
-              >
-                <Bell className={`w-4 h-4 ${activeRemindersCount > 0 ? 'text-amber-500 animate-bounce' : 'text-slate-500'}`} />
-                <span>Eslatmalar</span>
-                <span className={`pill ${activeRemindersCount > 0 ? 'bg-amber-50 text-amber-600 border border-amber-200' : 'pill-blue'}`}>
-                  {activeRemindersCount}
-                </span>
-              </button>
+                <button
+                  onClick={() => setActiveMainTab('targetolog_lidlari')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+                    activeMainTab === 'targetolog_lidlari'
+                      ? 'bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 shadow-2xs'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                  id="nav-targetolog-lidlari"
+                >
+                  <Target className="w-4 h-4 text-indigo-600" />
+                  <span>Targetolog lidlari</span>
+                  {unhandledTargetologCount > 0 ? (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white animate-pulse">
+                      {unhandledTargetologCount} yangi
+                    </span>
+                  ) : (
+                    <span className="pill bg-indigo-100 text-indigo-700">{targetologLeads.length}</span>
+                  )}
+                </button>
 
-              <button
-                onClick={() => setShowStudentModal(true)}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition flex items-center gap-1.5 cursor-pointer shadow-xs ml-1"
-                id="btn-sidebar-add-student"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>+ Yangi Murojaat</span>
-              </button>
-            </nav>
+                <button
+                  onClick={() => setActiveMainTab('eslatmalar')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+                    activeMainTab === 'eslatmalar'
+                      ? 'bg-blue-50 text-blue-600 font-bold border border-blue-200 shadow-2xs'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                  id="nav-eslatmalar"
+                >
+                  <Bell className={`w-4 h-4 ${activeRemindersCount > 0 ? 'text-amber-500 animate-bounce' : 'text-slate-500'}`} />
+                  <span>Eslatmalar</span>
+                  <span className={`pill ${activeRemindersCount > 0 ? 'bg-amber-50 text-amber-600 border border-amber-200' : 'pill-blue'}`}>
+                    {activeRemindersCount}
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => setShowStudentModal(true)}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition flex items-center gap-1.5 cursor-pointer shadow-xs ml-1"
+                  id="btn-sidebar-add-student"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>+ Yangi Murojaat</span>
+                </button>
+              </nav>
+            )}
           </div>
 
           {/* Right Side: Admin Status, Auth Controls, Clock & Connection Status */}
           <div className="flex flex-wrap items-center gap-2.5">
-            {isAdminLoggedIn ? (
+            {session.role === 'targetolog' ? (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleLogout}
+                  className="px-3 py-1.5 text-slate-700 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                  title="Chiqish"
+                  id="btn-header-targetolog-logout"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Chiqish</span>
+                </button>
+              </div>
+            ) : isAdminLoggedIn ? (
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setShowTelegramBotModal(true)}
@@ -1052,7 +1414,21 @@ export default function App() {
 
         {/* Dynamic Page Views Container */}
         <main className="flex-1 p-4 md:p-6 space-y-6 overflow-y-auto">
-          {activeMainTab === 'eslatmalar' ? (
+          {activeMainTab === 'targetolog_lidlari' ? (
+            <section className="animate-fade-in space-y-4">
+              <TargetologLeadsView 
+                leads={visibleTargetologLeads}
+                targetologists={targetologists}
+                branches={branches}
+                currentSession={session}
+                onAddLead={handleAddTargetologLead}
+                onUpdateLead={handleUpdateTargetologLead}
+                onDeleteLead={handleDeleteTargetologLead}
+                onConvertToStudent={handleConvertTargetologLeadToStudent}
+                onAdminSetStatus={handleAdminSetStatus}
+              />
+            </section>
+          ) : activeMainTab === 'eslatmalar' ? (
             <section className="animate-fade-in space-y-4">
               <RemindersSection 
                 reminders={visibleReminders}
@@ -1505,6 +1881,7 @@ export default function App() {
         isOpen={showAuthModal}
         onClose={() => setShowAuthModal(false)}
         branches={branches}
+        targetologists={targetologists}
         adminConfig={adminConfig}
         onLoginSuccess={handleLoginSuccess}
       />
@@ -1529,7 +1906,12 @@ export default function App() {
         dbStatus={dbStatus}
         branches={branches}
         onAddBranch={handleAddBranch}
+        onUpdateBranch={handleUpdateBranch}
         onDeleteBranch={handleDeleteBranch}
+        targetologists={targetologists}
+        onAddTargetologist={handleAddTargetologist}
+        onUpdateTargetologist={handleUpdateTargetologist}
+        onDeleteTargetologist={handleDeleteTargetologist}
         onMigrateLegacyData={handleMigrateLegacyData}
         onUpdateAdminConfig={handleUpdateAdminConfig}
         onOpenTelegramModal={() => setShowTelegramBotModal(true)}

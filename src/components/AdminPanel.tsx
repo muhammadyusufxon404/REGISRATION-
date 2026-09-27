@@ -1,16 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { Student, Reminder, Branch, SuperAdminConfig, DEFAULT_BRANCH_ID } from '../types';
+import { Student, Reminder, Branch, SuperAdminConfig, DEFAULT_BRANCH_ID, Targetologist } from '../types';
 import { 
   ShieldCheck, Lock, User, KeyRound, LogOut, Trash2, RefreshCw, 
   FileSpreadsheet, Users, BookOpen, GraduationCap, CheckCircle2, 
   X, AlertTriangle, Eye, EyeOff, Sparkles, Database, Activity,
-  Building2, Plus, Edit2, ArrowRight, Save, Calendar, Bot
+  Building2, Plus, Edit2, ArrowRight, Save, Calendar, Bot, Target
 } from 'lucide-react';
 
 interface AdminPanelProps {
   students: Student[];
   reminders: Reminder[];
   branches?: Branch[];
+  targetologists?: Targetologist[];
   adminConfig?: SuperAdminConfig;
   isAdminLoggedIn: boolean;
   onLogin: (user: string, pass: string) => boolean;
@@ -24,6 +25,9 @@ interface AdminPanelProps {
   onAddBranch?: (branchData: Omit<Branch, 'id' | 'createdAt'>) => Promise<boolean>;
   onUpdateBranch?: (id: string, branchData: Partial<Branch>) => Promise<boolean>;
   onDeleteBranch?: (id: string) => Promise<boolean>;
+  onAddTargetologist?: (data: Omit<Targetologist, 'id' | 'createdAt'>) => Promise<boolean>;
+  onUpdateTargetologist?: (id: string, data: Partial<Targetologist>) => Promise<boolean>;
+  onDeleteTargetologist?: (id: string) => Promise<boolean>;
   onSelectBranchFilter?: (branchId: string) => void;
   onMigrateLegacyData?: () => Promise<{ updatedStudents: number; updatedReminders: number }>;
   onUpdateAdminConfig?: (newConfig: SuperAdminConfig) => Promise<boolean>;
@@ -156,6 +160,7 @@ export function AdminPanelModal({
   students,
   reminders,
   branches = [],
+  targetologists = [],
   adminConfig,
   onLogout,
   onClearAllData,
@@ -167,16 +172,27 @@ export function AdminPanelModal({
   onAddBranch,
   onUpdateBranch,
   onDeleteBranch,
+  onAddTargetologist,
+  onUpdateTargetologist,
+  onDeleteTargetologist,
   onSelectBranchFilter,
   onMigrateLegacyData,
   onUpdateAdminConfig,
   onOpenTelegramModal
 }: AdminPanelProps & { isOpen: boolean; onClose: () => void }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'academics' | 'branches' | 'telegram' | 'security' | 'system'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'academics' | 'branches' | 'targetologists' | 'telegram' | 'security' | 'system'>('overview');
   const [showAddBranch, setShowAddBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
   const [newBranchUser, setNewBranchUser] = useState('');
   const [newBranchPass, setNewBranchPass] = useState('');
+
+  // Targetologist management state
+  const [showAddTargetologist, setShowAddTargetologist] = useState(false);
+  const [newTargName, setNewTargName] = useState('');
+  const [newTargUser, setNewTargUser] = useState('');
+  const [newTargPass, setNewTargPass] = useState('');
+  const [newTargPhone, setNewTargPhone] = useState('+998 ');
+
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
   const [migrationMsg, setMigrationMsg] = useState('');
 
@@ -298,6 +314,30 @@ export function AdminPanelModal({
     }
   };
 
+  const handleCreateTargetologist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTargName.trim() || !newTargUser.trim() || !newTargPass.trim()) {
+      alert("Iltimos, targetolog ismi, login va parolini kiriting!");
+      return;
+    }
+    if (onAddTargetologist) {
+      const ok = await onAddTargetologist({
+        name: newTargName.trim(),
+        username: newTargUser.trim().toLowerCase(),
+        password: newTargPass.trim(),
+        phone: newTargPhone.trim() || undefined,
+        isActive: true
+      });
+      if (ok) {
+        setNewTargName('');
+        setNewTargUser('');
+        setNewTargPass('');
+        setNewTargPhone('+998 ');
+        setShowAddTargetologist(false);
+      }
+    }
+  };
+
   // Calculate academic stats
   const teacherStats: Record<string, number> = {};
   const subjectStats: Record<string, number> = {};
@@ -394,6 +434,19 @@ export function AdminPanelModal({
           >
             <Building2 className="w-4 h-4" />
             <span>Filiallar Boshqaruvi ({branches.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('targetologists')}
+            className={`py-3 px-4 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'targetologists'
+                ? 'border-indigo-600 text-indigo-700 bg-white shadow-xs rounded-t-xl'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+            id="tab-admin-targetologists"
+          >
+            <Target className="w-4 h-4 text-indigo-600" />
+            <span>Targetologlar ({targetologists.length})</span>
           </button>
 
           <button
@@ -805,6 +858,219 @@ export function AdminPanelModal({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* TAB: TARGETOLOGLAR BOSHQARUVI */}
+          {activeTab === 'targetologists' && (
+            <div className="space-y-6 animate-fade-in">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200">
+                <div>
+                  <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                    <Target className="w-4 h-4 text-indigo-600" />
+                    <span>Targetologlar Hisoblari</span>
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Targetologlar faqat o'ziga tegishli Instagram lidlarini kiritish va ko'rish huquqiga ega.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAddTargetologist(!showAddTargetologist)}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
+                  id="btn-admin-add-targetologist"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>+ Yangi Targetolog</span>
+                </button>
+              </div>
+
+              {/* Add Targetologist Form */}
+              {showAddTargetologist && (
+                <form
+                  onSubmit={handleCreateTargetologist}
+                  className="p-4 bg-indigo-50/50 border border-indigo-200 rounded-2xl space-y-4 animate-slide-up"
+                >
+                  <div className="flex items-center justify-between">
+                    <h5 className="text-xs font-extrabold text-indigo-950 uppercase tracking-wider flex items-center gap-1.5">
+                      <Target className="w-4 h-4 text-indigo-600" />
+                      <span>Yangi Targetolog Yaratish</span>
+                    </h5>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddTargetologist(false)}
+                      className="text-slate-400 hover:text-slate-600 text-xs"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Ism-familiya *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Masalan: Azizbek Rahimov"
+                        value={newTargName}
+                        onChange={(e) => setNewTargName(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Login (username) *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Masalan: aziz_target"
+                        value={newTargUser}
+                        onChange={(e) => setNewTargUser(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Parol *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Masalan: 7777"
+                        value={newTargPass}
+                        onChange={(e) => setNewTargPass(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Telefon</label>
+                      <input
+                        type="tel"
+                        placeholder="+998 90 123 45 67"
+                        value={newTargPhone}
+                        onChange={(e) => setNewTargPhone(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddTargetologist(false)}
+                      className="px-3.5 py-1.5 bg-slate-200 text-slate-700 text-xs font-bold rounded-xl hover:bg-slate-300 transition cursor-pointer"
+                    >
+                      Bekor qilish
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 bg-indigo-600 text-white text-xs font-extrabold rounded-xl hover:bg-indigo-700 transition flex items-center gap-1 shadow-sm cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Targetologni Saqlash</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Targetologists List */}
+              <div className="space-y-3">
+                {targetologists.length === 0 ? (
+                  <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-400">
+                    <Target className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                    <p className="font-bold text-xs text-slate-600">Hozircha targetologlar mavjud emas</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">"+ Yangi Targetolog" tugmasi orqali yangi hisob yarating</p>
+                  </div>
+                ) : (
+                  targetologists.map(targ => {
+                    const showP = visiblePasswords[targ.id] || false;
+
+                    return (
+                      <div
+                        key={targ.id}
+                        className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold shrink-0 ${
+                            targ.isActive 
+                              ? 'bg-indigo-50 text-indigo-600 border border-indigo-200' 
+                              : 'bg-slate-200 text-slate-500'
+                          }`}>
+                            <Target className="w-5 h-5" />
+                          </div>
+
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h4 className="text-sm font-black text-slate-900">{targ.name}</h4>
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                targ.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'
+                              }`}>
+                                {targ.isActive ? 'Faol' : 'Nofaol'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-3 mt-1 text-xs text-slate-600 flex-wrap">
+                              <div className="bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-mono text-[11px]">
+                                Login: <strong className="text-slate-900">{targ.username}</strong>
+                              </div>
+
+                              <div className="bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-mono text-[11px] flex items-center gap-1">
+                                <span>Parol:</span>
+                                <strong className="text-slate-900">{showP ? targ.password : '••••••••'}</strong>
+                                <button
+                                  type="button"
+                                  onClick={() => togglePass(targ.id)}
+                                  className="text-slate-400 hover:text-slate-600 ml-1 cursor-pointer"
+                                >
+                                  {showP ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                                </button>
+                              </div>
+
+                              {targ.phone && (
+                                <div className="text-[11px] text-slate-600 font-mono">
+                                  Tel: {targ.phone}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 self-end sm:self-center">
+                          {onUpdateTargetologist && (
+                            <button
+                              onClick={async () => {
+                                await onUpdateTargetologist(targ.id, { isActive: !targ.isActive });
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border ${
+                                targ.isActive
+                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'
+                                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                              }`}
+                            >
+                              {targ.isActive ? 'Deaktivatsiya' : 'Faollashtirish'}
+                            </button>
+                          )}
+
+                          {onDeleteTargetologist && (
+                            <button
+                              onClick={async () => {
+                                if (window.confirm(`Haqiqatan ham "${targ.name}" targetologini o'chirmoqchimisiz?`)) {
+                                  await onDeleteTargetologist(targ.id);
+                                }
+                              }}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
+                              title="O'chirish"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
           )}
 
