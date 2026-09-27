@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Student } from '../types';
+import ModalOverlay from './ModalOverlay';
 import { 
   X, Calendar, FileSpreadsheet, Download, Users, Share2, 
   CheckCircle2, Clock, AlertCircle, Sparkles, Send, Instagram, 
@@ -47,9 +48,9 @@ export default function DailyReportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in">
+    <ModalOverlay isOpen={isOpen !== undefined ? isOpen : true} onClose={onClose} maxWidth="max-w-3xl">
       <div 
-        className="bg-white border border-slate-200 text-slate-900 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh] animate-slide-up"
+        className="bg-white border border-slate-200 text-slate-900 rounded-2xl shadow-2xl w-full overflow-hidden flex flex-col max-h-[92vh] animate-slide-up my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -350,6 +351,6 @@ export default function DailyReportModal({
         </div>
 
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

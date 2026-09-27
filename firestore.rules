@@ -111,5 +111,23 @@ service cloud.firestore {
       allow create, update: if isValidId(leadId) && isValidTargetologLead(incoming());
       allow delete: if isValidId(leadId);
     }
+
+    function isValidRegistrationLink(data) {
+      return data.keys().hasAll(['id', 'slug', 'title', 'course', 'branchId', 'targetologistId', 'isActive'])
+        && data.id is string && data.id.size() <= 128
+        && data.slug is string && data.slug.size() > 0 && data.slug.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.course is string && data.course.size() > 0 && data.course.size() <= 200
+        && data.branchId is string && data.branchId.size() > 0 && data.branchId.size() <= 128
+        && data.targetologistId is string && data.targetologistId.size() > 0 && data.targetologistId.size() <= 128
+        && data.isActive is bool;
+    }
+
+    // Registration links collection rules for target campaigns
+    match /registration_links/{linkId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(linkId) && isValidRegistrationLink(incoming());
+      allow delete: if isValidId(linkId);
+    }
   }
 }

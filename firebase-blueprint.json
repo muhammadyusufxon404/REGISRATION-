@@ -324,6 +324,70 @@
         }
       },
       "required": ["id", "name", "phone", "subject", "branchId", "branchName", "status", "targetologistId", "targetologistName", "createdAt"]
+    },
+    "RegistrationLink": {
+      "title": "RegistrationLink",
+      "description": "Registration links created by targetologists for promotional campaigns",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique link identifier, e.g. RL-1727400000"
+        },
+        "slug": {
+          "type": "string",
+          "description": "URL-safe unique slug, e.g. ielts-85"
+        },
+        "title": {
+          "type": "string",
+          "description": "Campaign title"
+        },
+        "course": {
+          "type": "string",
+          "description": "Target course/subject"
+        },
+        "branchId": {
+          "type": "string",
+          "description": "Target branch identifier"
+        },
+        "branchName": {
+          "type": "string",
+          "description": "Target branch display name"
+        },
+        "bannerUrl": {
+          "type": "string",
+          "description": "Banner image URL or preset"
+        },
+        "targetologistId": {
+          "type": "string",
+          "description": "Targetologist identifier"
+        },
+        "targetologistName": {
+          "type": "string",
+          "description": "Targetologist name"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        },
+        "date": {
+          "type": "string",
+          "description": "Creation date YYYY-MM-DD"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Link active state"
+        },
+        "totalVisits": {
+          "type": "number",
+          "description": "Page view count"
+        },
+        "totalSubmissions": {
+          "type": "number",
+          "description": "Lead submission count"
+        }
+      },
+      "required": ["id", "slug", "title", "course", "branchId", "branchName", "targetologistId", "targetologistName", "createdAt", "isActive"]
     }
   },
   "firestore": {
@@ -354,6 +418,10 @@
     "targetolog_leads/{leadId}": {
       "schema": "TargetologLead",
       "description": "Targetologist leads from Instagram campaigns"
+    },
+    "registration_links/{linkId}": {
+      "schema": "RegistrationLink",
+      "description": "Registration links for target campaigns"
     }
   }
 }

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES, Reminder, 
   Branch, AuthSession, SuperAdminConfig, DEFAULT_BRANCH_ID, DEFAULT_BRANCH_NAME, DEFAULT_ADMIN_CONFIG,
-  Targetologist, TargetologLead, TargetologLeadStatus
+  Targetologist, TargetologLead, TargetologLeadStatus, RegistrationLink
 } from './types';
 import { INITIAL_STUDENTS, INITIAL_REMINDERS } from './initialData';
 import ExcelTable from './components/ExcelTable';
@@ -12,9 +12,12 @@ import BranchManagementModal from './components/BranchManagementModal';
 import AuthLoginModal from './components/AuthLoginModal';
 import DailyReportModal from './components/DailyReportModal';
 import TargetologLeadsView from './components/TargetologLeadsView';
+import RegistrationLandingPage from './components/RegistrationLandingPage';
+import RegistrationLinksView from './components/RegistrationLinksView';
+import ModalOverlay from './components/ModalOverlay';
 import { 
   FileSpreadsheet, UserPlus, X, Calendar, User, Phone, Check, UserCheck, Clock, Trash2, Cloud, CloudOff, Loader2, BookOpen, GraduationCap, Tag, AlertTriangle, Download, RefreshCw, ShieldCheck, Lock, LogOut, Bell,
-  Building2, ChevronDown, Sparkles, Share2, Bot, Target
+  Building2, ChevronDown, Sparkles, Share2, Bot, Target, Link as LinkIcon
 } from 'lucide-react';
 import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -31,8 +34,27 @@ export default function App() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [targetologLeads, setTargetologLeads] = useState<TargetologLead[]>([]);
   const [targetologists, setTargetologists] = useState<Targetologist[]>([]);
+  const [registrationLinks, setRegistrationLinks] = useState<RegistrationLink[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [dbStatus, setDbStatus] = useState<'connecting' | 'online' | 'offline'>('connecting');
+
+  // Public registration landing page detection from Meta Ads
+  const [publicLinkSlug, setPublicLinkSlug] = useState<string | null>(() => {
+    try {
+      const path = window.location.pathname;
+      const match = path.match(/^\/register\/([a-zA-Z0-9_-]+)/);
+      if (match && match[1]) return match[1];
+
+      const params = new URLSearchParams(window.location.search);
+      const q = params.get('register') || params.get('link') || params.get('reg');
+      if (q) return q;
+
+      const hash = window.location.hash;
+      const hashMatch = hash.match(/^#\/?register\/([a-zA-Z0-9_-]+)/);
+      if (hashMatch && hashMatch[1]) return hashMatch[1];
+    } catch (e) {}
+    return null;
+  });
 
   // Branch & Multi-Tenant Session State
   const [session, setSession] = useState<AuthSession | null>(() => {
@@ -182,7 +204,7 @@ export default function App() {
   // Top Statistics & Reminders Filter state
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('all');
   const [showRemindersPanel, setShowRemindersPanel] = useState<boolean>(true);
-  const [activeMainTab, setActiveMainTab] = useState<'murojaatlar' | 'eslatmalar' | 'targetolog_lidlari'>(() => {
+  const [activeMainTab, setActiveMainTab] = useState<'murojaatlar' | 'eslatmalar' | 'targetolog_lidlari' | 'targetolog_linklari'>(() => {
     return session?.role === 'targetolog' ? 'targetolog_lidlari' : 'murojaatlar';
   });
 
@@ -385,6 +407,49 @@ export default function App() {
       }
     }, (error) => {
       console.error("Firestore targetologists subscription error: ", error);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Load and listen to Firestore real-time updates for Registration Links
+  useEffect(() => {
+    const colRef = collection(db, 'registration_links');
+    const unsubscribe = onSnapshot(colRef, async (snapshot) => {
+      const list: RegistrationLink[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ ...docSnap.data(), id: docSnap.id } as RegistrationLink);
+      });
+
+      if (list.length === 0) {
+        const sampleLink: RegistrationLink = {
+          id: 'RL-1001',
+          slug: 'ielts-85',
+          title: 'IELTS 8+ Tayyorgarlik',
+          course: 'IELTS',
+          branchId: DEFAULT_BRANCH_ID,
+          branchName: DEFAULT_BRANCH_NAME,
+          targetologistId: 'targ-1',
+          targetologistName: 'Bosh Targetolog',
+          targetologistUsername: 'targetolog',
+          createdAt: new Date().toISOString(),
+          date: new Date().toISOString().split('T')[0],
+          isActive: true,
+          totalVisits: 0,
+          totalSubmissions: 0
+        };
+        try {
+          await setDoc(doc(db, 'registration_links', 'RL-1001'), sampleLink);
+        } catch (e) {
+          console.error("Default registration link init error:", e);
+        }
+        setRegistrationLinks([sampleLink]);
+      } else {
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setRegistrationLinks(list);
+      }
+    }, (error) => {
+      console.error("Firestore registration_links subscription error: ", error);
     });
 
     return () => unsubscribe();
@@ -604,6 +669,123 @@ export default function App() {
       console.error("Error deleting targetologist:", err);
       handleFirestoreError(err, OperationType.DELETE, `targetologists/${id}`);
       return false;
+    }
+  };
+
+  // Registration Links CRUD Handlers
+  const handleCreateRegistrationLink = async (
+    data: Omit<RegistrationLink, 'id' | 'createdAt' | 'date'>
+  ): Promise<boolean> => {
+    try {
+      const id = `RL-${Date.now()}`;
+      const nowIso = new Date().toISOString();
+      const todayYMD = nowIso.split('T')[0];
+
+      const newLink: Record<string, any> = {
+        ...data,
+        id,
+        createdAt: nowIso,
+        date: todayYMD,
+        totalVisits: 0,
+        totalSubmissions: 0
+      };
+
+      await setDoc(doc(db, 'registration_links', id), cleanFirestoreData(newLink));
+      return true;
+    } catch (err) {
+      console.error("Error creating registration link:", err);
+      handleFirestoreError(err, OperationType.CREATE, 'registration_links');
+      return false;
+    }
+  };
+
+  const handleUpdateRegistrationLink = async (
+    id: string,
+    data: Partial<RegistrationLink>
+  ): Promise<boolean> => {
+    try {
+      await updateDoc(doc(db, 'registration_links', id), cleanFirestoreData(data));
+      return true;
+    } catch (err) {
+      console.error("Error updating registration link:", err);
+      handleFirestoreError(err, OperationType.UPDATE, `registration_links/${id}`);
+      return false;
+    }
+  };
+
+  const handleDeleteRegistrationLink = async (id: string): Promise<boolean> => {
+    try {
+      await deleteDoc(doc(db, 'registration_links', id));
+      return true;
+    } catch (err) {
+      console.error("Error deleting registration link:", err);
+      handleFirestoreError(err, OperationType.DELETE, `registration_links/${id}`);
+      return false;
+    }
+  };
+
+  // Public Landing Page Lead Submission Handler (with duplicate check)
+  const handlePublicLeadRegistration = async (
+    leadData: Omit<TargetologLead, 'id' | 'createdAt' | 'status' | 'date'>
+  ): Promise<{ success: boolean; isDuplicate?: boolean; message?: string }> => {
+    try {
+      const cleanPhoneDigits = leadData.phone.replace(/\D/g, '');
+
+      // Duplicate check: check if phone already submitted for this link
+      const isDuplicate = targetologLeads.some(l => {
+        const existingDigits = l.phone.replace(/\D/g, '');
+        const samePhone = existingDigits === cleanPhoneDigits;
+        const sameLink = (l.linkId && l.linkId === leadData.linkId) || (l.linkSlug && l.linkSlug === leadData.linkSlug);
+        return samePhone && sameLink;
+      });
+
+      if (isDuplicate) {
+        return { success: true, isDuplicate: true };
+      }
+
+      const leadId = `TL-${Date.now()}`;
+      const nowIso = new Date().toISOString();
+      const todayYMD = nowIso.split('T')[0];
+
+      const newLead: Record<string, any> = {
+        id: leadId,
+        name: leadData.name.trim(),
+        phone: leadData.phone.trim(),
+        subject: leadData.subject.trim(),
+        branchId: leadData.branchId,
+        branchName: leadData.branchName,
+        createdAt: nowIso,
+        date: todayYMD,
+        status: 'Yangi',
+        source: 'Target reklama',
+        linkId: leadData.linkId || '',
+        linkSlug: leadData.linkSlug || '',
+        linkTitle: leadData.linkTitle || '',
+        targetologistId: leadData.targetologistId,
+        targetologistName: leadData.targetologistName,
+        targetologistUsername: leadData.targetologistUsername || '',
+        comment: leadData.comment || `[Meta Ads: "${leadData.linkTitle}"] orqali ro'yxatdan o'tdi`
+      };
+
+      await setDoc(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(newLead));
+
+      // Increment submission count on registration_links
+      if (leadData.linkId) {
+        const linkDocRef = doc(db, 'registration_links', leadData.linkId);
+        try {
+          const currentLink = registrationLinks.find(l => l.id === leadData.linkId);
+          await updateDoc(linkDocRef, {
+            totalSubmissions: (currentLink?.totalSubmissions || 0) + 1
+          });
+        } catch (e) {
+          console.warn("Could not increment totalSubmissions:", e);
+        }
+      }
+
+      return { success: true };
+    } catch (err: any) {
+      console.error("Public registration error:", err);
+      return { success: false, message: "Serverda xatolik yuz berdi" };
     }
   };
 
@@ -1161,6 +1343,57 @@ export default function App() {
 
   const unhandledTargetologCount = visibleTargetologLeads.filter(l => l.status === 'Yangi').length;
 
+  // When accessing a public registration link from Meta Ads
+  if (publicLinkSlug) {
+    const matchedLink = registrationLinks.find(
+      l => l.slug.toLowerCase() === publicLinkSlug.toLowerCase() || l.id === publicLinkSlug
+    );
+
+    if (matchedLink) {
+      return (
+        <RegistrationLandingPage 
+          link={matchedLink} 
+          onRegisterLead={handlePublicLeadRegistration} 
+        />
+      );
+    }
+
+    if (loading) {
+      return (
+        <div className="min-h-screen bg-[#0A1128] flex items-center justify-center p-4 text-white font-sans">
+          <div className="flex flex-col items-center gap-3">
+            <div className="w-10 h-10 border-4 border-amber-400 border-t-transparent rounded-full animate-spin"></div>
+            <p className="font-bold text-sm text-slate-300">MAGISTR sahifasi yuklanmoqda...</p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="min-h-screen bg-[#0A1128] flex items-center justify-center p-4 text-white text-center font-sans">
+        <div className="max-w-md w-full bg-white text-slate-900 rounded-3xl p-8 space-y-4 shadow-2xl">
+          <div className="w-16 h-16 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto">
+            <BookOpen className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-black text-[#0A1128]">MAGISTR Ta'lim Markazi</h2>
+          <p className="text-sm font-semibold text-slate-600">
+            Kechirasiz, ushbu ro‘yxatdan o‘tish havolasi topilmadi yoki muddati yakunlangan.
+          </p>
+          <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl text-xs font-bold text-blue-950">
+            Qo'shimcha ma'lumot uchun: +998 90 123 45 67
+          </div>
+          <a
+            href="/"
+            onClick={() => setPublicLinkSlug(null)}
+            className="inline-block w-full py-3 bg-[#0A1128] text-white font-extrabold text-xs rounded-xl shadow-md hover:bg-slate-800 transition"
+          >
+            Bosh sahifaga o‘tish
+          </a>
+        </div>
+      </div>
+    );
+  }
+
   // When entering the site, require login & password first before showing anything
   if (!session) {
     return (
@@ -1183,7 +1416,7 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         
         {/* Top Header Bar */}
-        <header className="px-4 md:px-6 py-3 border-b border-slate-200 bg-white/95 backdrop-blur-md flex flex-wrap justify-between items-center gap-4 sticky top-0 z-20 shadow-2xs">
+        <header className="px-4 md:px-6 py-3 border-b border-slate-200 bg-white/95 backdrop-blur-md flex flex-wrap justify-between items-center gap-4 sticky top-0 z-[30] layer-nav shadow-2xs">
           
           {/* Left Side: Brand, Identity badge, & Main Navigation Tabs */}
           <div className="flex flex-wrap items-center gap-3 md:gap-4">
@@ -1255,12 +1488,32 @@ export default function App() {
               <nav className="flex items-center gap-2">
                 <button
                   onClick={() => setActiveMainTab('targetolog_lidlari')}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-2xs flex items-center gap-2"
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+                    activeMainTab === 'targetolog_lidlari'
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200'
+                  }`}
                 >
-                  <Target className="w-4 h-4 text-indigo-600" />
+                  <Target className="w-4 h-4" />
                   <span>Targetolog lidlari</span>
-                  <span className="pill bg-indigo-100 text-indigo-800 font-mono">
+                  <span className={`pill text-[10px] ${activeMainTab === 'targetolog_lidlari' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'} font-mono`}>
                     {targetologLeads.filter(l => l.targetologistId === session.targetologistId || l.targetologistUsername === session.username).length}
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => setActiveMainTab('targetolog_linklari')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+                    activeMainTab === 'targetolog_linklari'
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200'
+                  }`}
+                  id="nav-targetolog-linklari-targ"
+                >
+                  <LinkIcon className="w-4 h-4" />
+                  <span>Ro‘yxatdan o‘tish linklari</span>
+                  <span className={`pill text-[10px] ${activeMainTab === 'targetolog_linklari' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'} font-mono`}>
+                    {registrationLinks.filter(l => l.targetologistId === session.targetologistId || l.targetologistUsername === session.username).length}
                   </span>
                 </button>
               </nav>
@@ -1298,6 +1551,20 @@ export default function App() {
                   ) : (
                     <span className="pill bg-indigo-100 text-indigo-700">{targetologLeads.length}</span>
                   )}
+                </button>
+
+                <button
+                  onClick={() => setActiveMainTab('targetolog_linklari')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition cursor-pointer ${
+                    activeMainTab === 'targetolog_linklari'
+                      ? 'bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 shadow-2xs'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                  id="nav-targetolog-linklari-admin"
+                >
+                  <LinkIcon className="w-4 h-4 text-indigo-600" />
+                  <span>Ro‘yxatdan o‘tish linklari</span>
+                  <span className="pill bg-indigo-100 text-indigo-700">{registrationLinks.length}</span>
                 </button>
 
                 <button
@@ -1414,13 +1681,28 @@ export default function App() {
 
         {/* Dynamic Page Views Container */}
         <main className="flex-1 p-4 md:p-6 space-y-6 overflow-y-auto">
-          {activeMainTab === 'targetolog_lidlari' ? (
+          {activeMainTab === 'targetolog_linklari' ? (
+            <section className="animate-fade-in space-y-4">
+              <RegistrationLinksView 
+                links={registrationLinks}
+                leads={targetologLeads}
+                branches={branches}
+                currentSession={session}
+                targetologists={targetologists}
+                onCreateLink={handleCreateRegistrationLink}
+                onUpdateLink={handleUpdateRegistrationLink}
+                onDeleteLink={handleDeleteRegistrationLink}
+              />
+            </section>
+          ) : activeMainTab === 'targetolog_lidlari' ? (
             <section className="animate-fade-in space-y-4">
               <TargetologLeadsView 
                 leads={visibleTargetologLeads}
                 targetologists={targetologists}
                 branches={branches}
                 currentSession={session}
+                registrationLinks={registrationLinks}
+                onNavigateToLinks={() => setActiveMainTab('targetolog_linklari')}
                 onAddLead={handleAddTargetologLead}
                 onUpdateLead={handleUpdateTargetologLead}
                 onDeleteLead={handleDeleteTargetologLead}
@@ -1486,9 +1768,12 @@ export default function App() {
       </div>
 
       {/* Manual Advanced Student Addition Overlay Modal */}
-      {showStudentModal && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-all animate-fade-in">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full overflow-hidden animate-slide-up">
+      <ModalOverlay
+        isOpen={showStudentModal}
+        onClose={() => setShowStudentModal(false)}
+        maxWidth="max-w-xl"
+      >
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full overflow-hidden animate-slide-up my-auto">
             
             <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
               <div className="flex items-center gap-2">
@@ -1751,13 +2036,16 @@ export default function App() {
             </form>
 
           </div>
-        </div>
-      )}
+      </ModalOverlay>
 
       {/* Custom Student Deletion Confirmation Overlay Modal */}
-      {studentToDelete && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-all animate-fade-in">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden animate-slide-up">
+      <ModalOverlay
+        isOpen={!!studentToDelete}
+        onClose={() => setStudentToDelete(null)}
+        maxWidth="max-w-md"
+      >
+        {studentToDelete && (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full overflow-hidden animate-slide-up my-auto">
             <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-rose-50 text-rose-800">
               <div className="flex items-center gap-2">
                 <Trash2 className="w-5 h-5 text-rose-600 animate-pulse" />
@@ -1765,7 +2053,7 @@ export default function App() {
               </div>
               <button 
                 onClick={() => setStudentToDelete(null)}
-                className="p-1 hover:bg-rose-100 text-rose-500 rounded-lg transition"
+                className="p-1 hover:bg-rose-100 text-rose-500 rounded-lg transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1791,7 +2079,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setStudentToDelete(null)}
-                className="px-4 py-2 border border-slate-200 text-slate-600 text-sm font-semibold rounded-lg hover:bg-slate-100 transition"
+                className="px-4 py-2 border border-slate-200 text-slate-600 text-sm font-semibold rounded-lg hover:bg-slate-100 transition cursor-pointer"
               >
                 Bekor qilish
               </button>
@@ -1805,69 +2093,71 @@ export default function App() {
                     handleFirestoreError(error, OperationType.DELETE, `students/${studentToDelete.id}`);
                   }
                 }}
-                className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition shadow-sm inline-flex items-center gap-1.5"
+                className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
                 id="btn-confirm-delete-student"
               >
                 <Trash2 className="w-4 h-4" /> Ha, o'chirilsin
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalOverlay>
 
       {/* Clear Database Confirmation Modal */}
-      {showClearModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-all animate-fade-in">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden animate-slide-up p-6 space-y-5">
-            <div className="flex items-center gap-3 text-rose-600">
-              <div className="p-3 bg-rose-100 rounded-full">
-                <AlertTriangle className="w-6 h-6 text-rose-600" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Barcha ma'lumotlarni tozalash</h3>
-                <p className="text-xs text-slate-500">Ushbu amal bazadagi barcha murojaatlarni o'chirib tashlaydi</p>
-              </div>
+      <ModalOverlay
+        isOpen={showClearModal}
+        onClose={() => setShowClearModal(false)}
+        maxWidth="max-w-md"
+      >
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full overflow-hidden animate-slide-up p-6 space-y-5 my-auto">
+          <div className="flex items-center gap-3 text-rose-600">
+            <div className="p-3 bg-rose-100 rounded-full">
+              <AlertTriangle className="w-6 h-6 text-rose-600" />
             </div>
-
-            <p className="text-sm text-slate-700 bg-slate-50 p-3.5 rounded-xl border border-slate-200 leading-relaxed">
-              Haqiqatan ham bazadagi barcha <strong>{students.length} ta</strong> o'quvchi va eslamalarni bulutli bazadan tozalab tashlamoqchimisiz?
-            </p>
-
-            <div className="flex flex-col gap-2 pt-2">
-              <button
-                type="button"
-                onClick={handleClearAllData}
-                disabled={isClearing}
-                className="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
-                id="btn-confirm-clear-database"
-              >
-                {isClearing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                {isClearing ? "Tozalanmoqda..." : "Ha, barcha ma'lumotlarni tozalash"}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleRestoreSampleData}
-                disabled={isClearing}
-                className="w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                id="btn-restore-demo-data"
-              >
-                <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
-                Namuna (demo) ma'lumotlarni yuklash
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowClearModal(false)}
-                disabled={isClearing}
-                className="w-full py-2 px-4 text-slate-500 hover:text-slate-800 text-xs font-medium transition cursor-pointer"
-              >
-                Bekor qilish
-              </button>
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">Barcha ma'lumotlarni tozalash</h3>
+              <p className="text-xs text-slate-500">Ushbu amal bazadagi barcha murojaatlarni o'chirib tashlaydi</p>
             </div>
           </div>
+
+          <p className="text-sm text-slate-700 bg-slate-50 p-3.5 rounded-xl border border-slate-200 leading-relaxed">
+            Haqiqatan ham bazadagi barcha <strong>{students.length} ta</strong> o'quvchi va eslamalarni bulutli bazadan tozalab tashlamoqchimisiz?
+          </p>
+
+          <div className="flex flex-col gap-2 pt-2">
+            <button
+              type="button"
+              onClick={handleClearAllData}
+              disabled={isClearing}
+              className="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
+              id="btn-confirm-clear-database"
+            >
+              {isClearing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+              {isClearing ? "Tozalanmoqda..." : "Ha, barcha ma'lumotlarni tozalash"}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRestoreSampleData}
+              disabled={isClearing}
+              className="w-full py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              id="btn-restore-demo-data"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
+              Namuna (demo) ma'lumotlarni yuklash
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowClearModal(false)}
+              disabled={isClearing}
+              className="w-full py-2 px-4 text-slate-500 hover:text-slate-800 text-xs font-medium transition cursor-pointer"
+            >
+              Bekor qilish
+            </button>
+          </div>
         </div>
-      )}
+      </ModalOverlay>
 
       {/* Admin Login Modal */}
       <AdminLoginModal

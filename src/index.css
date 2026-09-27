@@ -3,6 +3,38 @@
 @theme {
   --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+  --z-0: 0;
+  --z-10: 10;
+  --z-20: 20;
+  --z-30: 30;
+  --z-100: 100;
+  --z-200: 200;
+  --z-210: 210;
+  --z-300: 300;
+}
+
+/* UI Layering Hierarchy:
+   - Oddiy content: 0
+   - Cards/table/content: 10
+   - Sticky elementlar: 20
+   - Navigation/sidebar: 30
+   - Dropdown/popover: 100
+   - Modal backdrop: 200
+   - Modal/dialog: 210
+   - Toast/notification: 300
+*/
+.layer-content { z-index: 0 !important; }
+.layer-cards { z-index: 10 !important; }
+.layer-sticky { z-index: 20 !important; }
+.layer-nav { z-index: 30 !important; }
+.layer-dropdown { z-index: 100 !important; }
+.layer-backdrop { z-index: 200 !important; }
+.layer-modal { z-index: 210 !important; }
+.layer-toast { z-index: 300 !important; }
+
+#modal-root, #dropdown-root, #portal-root {
+  position: relative;
+  z-index: 200;
 }
 
 :root {

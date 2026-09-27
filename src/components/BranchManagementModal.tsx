@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Branch, Student, Reminder, DEFAULT_BRANCH_ID, DEFAULT_BRANCH_NAME } from '../types';
+import ModalOverlay from './ModalOverlay';
 import { 
   Building2, Plus, Edit2, Trash2, Eye, EyeOff, Check, X, ShieldAlert, 
   Users, CheckCircle2, Lock, ArrowRight, RefreshCw, KeyRound, Sparkles
@@ -179,8 +180,8 @@ export default function BranchManagementModal({
   const activeBranchesCount = branches.filter(b => b.isActive).length;
 
   return (
-    <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-5 animate-fade-in">
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-slide-up">
+    <ModalOverlay isOpen={isOpen} onClose={onClose} maxWidth="max-w-4xl">
+      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-slide-up my-auto">
         
         {/* Header */}
         <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-5 sm:p-6 flex items-center justify-between border-b border-slate-800 shrink-0">
@@ -589,6 +590,6 @@ export default function BranchManagementModal({
         </div>
 
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

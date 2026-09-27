@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES, CALL_STATUS_OPTIONS, CallStatus } from '../types';
+import ModalOverlay from './ModalOverlay';
 import { 
   X, User, Phone, BookOpen, GraduationCap, UserCheck, Calendar, 
   Tag, MessageSquare, Trash2, Edit3, Check, PhoneCall, AlertCircle, 
@@ -77,9 +78,9 @@ export default function StudentDetailModal({
   const cleanPhone2 = displayPhone2 ? displayPhone2.replace(/[^0-9+]/g, '') : '';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in">
+    <ModalOverlay isOpen={true} onClose={onClose} maxWidth="max-w-xl">
       <div 
-        className="bg-white border border-slate-200 text-slate-900 rounded-2xl shadow-xl w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh] animate-slide-up"
+        className="bg-white border border-slate-200 text-slate-900 rounded-2xl shadow-xl w-full overflow-hidden flex flex-col max-h-[90vh] animate-slide-up my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -528,6 +529,6 @@ export default function StudentDetailModal({
         </div>
 
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

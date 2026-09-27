@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Student, Reminder, Branch, SuperAdminConfig, DEFAULT_BRANCH_ID, Targetologist } from '../types';
+import ModalOverlay from './ModalOverlay';
 import { 
   ShieldCheck, Lock, User, KeyRound, LogOut, Trash2, RefreshCw, 
   FileSpreadsheet, Users, BookOpen, GraduationCap, CheckCircle2, 
@@ -64,8 +65,8 @@ export function AdminLoginModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-md flex items-center justify-center z-50 p-4 animate-fade-in">
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden animate-slide-up">
+    <ModalOverlay isOpen={isOpen} onClose={onClose} maxWidth="max-w-md">
+      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full overflow-hidden animate-slide-up my-auto">
         
         {/* Header visual */}
         <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 relative text-center">
@@ -150,7 +151,7 @@ export function AdminLoginModal({
           </div>
         </form>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }
 
@@ -355,8 +356,8 @@ export function AdminPanelModal({
   const newCount = students.filter(s => s.status === '🟡 Yangi murojaat').length;
 
   return (
-    <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-5 animate-fade-in">
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-slide-up">
+    <ModalOverlay isOpen={isOpen} onClose={onClose} maxWidth="max-w-4xl">
+      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-slide-up my-auto">
         
         {/* Admin Header */}
         <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-5 sm:p-6 flex items-center justify-between border-b border-slate-800 shrink-0">
@@ -1408,6 +1409,6 @@ export function AdminPanelModal({
         </div>
 
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

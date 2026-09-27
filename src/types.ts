@@ -83,6 +83,38 @@ export const TARGETOLOG_LEAD_STATUSES: TargetologLeadStatus[] = [
   'Ko‘tarmadi'
 ];
 
+export const TARGETOLOG_COURSES = [
+  'IELTS',
+  'Ingliz tili',
+  'Koreys tili',
+  'Rus tili',
+  'Nemis tili',
+  'Turk tili',
+  'Xitoy tili',
+  'Boshqa'
+] as const;
+
+export type TargetologCourse = typeof TARGETOLOG_COURSES[number];
+
+export interface RegistrationLink {
+  id: string;                  // RL-1727400000
+  slug: string;                // ielts-85
+  title: string;               // "IELTS 8.5 reklama"
+  course: string;              // "IELTS"
+  branchId: string;            // "guliston1"
+  branchName: string;          // "Guliston 1-filial"
+  bannerUrl?: string;          // Banner image URL or base64
+  bannerPreset?: string;       // Default preset id
+  targetologistId: string;     // Targetolog ID
+  targetologistName: string;   // Targetolog ismi
+  targetologistUsername?: string;
+  createdAt: string;           // ISO date-time
+  date: string;                // YYYY-MM-DD
+  isActive: boolean;           // Faol yoki nofaol
+  totalVisits?: number;        // Landing page ko'rishlar soni
+  totalSubmissions?: number;   // Jami ro'yxatdan o'tganlar soni
+}
+
 export interface TargetologLead {
   id: string;                  // TL-1001
   name: string;                // Ism (majburiy)
@@ -101,6 +133,10 @@ export interface TargetologLead {
   adminComment?: string;       // Admin izohi suhbatdan keyin
   convertedStudentId?: string; // Asosiy bazaga o'tgan bo'lsa STD ID
   convertedAt?: string;
+  linkId?: string;             // Qaysi ro'yxatdan o'tish linki orqali kelgani
+  linkSlug?: string;           // Link slug
+  linkTitle?: string;          // Link nomi (masalan: "IELTS 8.5 reklama")
+  source?: string;             // "Target reklama"
 }
 
 export type CallStatus = 

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Branch, AuthSession, SuperAdminConfig, DEFAULT_ADMIN_CONFIG, Targetologist } from '../types';
+import ModalOverlay from './ModalOverlay';
 import { 
   Lock, User, KeyRound, Eye, EyeOff, ShieldCheck, 
   Building2, AlertTriangle, BookOpen, ArrowRight, X, Target
@@ -129,8 +130,8 @@ export default function AuthLoginModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center z-50 p-4 animate-fade-in">
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden animate-slide-up">
+    <ModalOverlay isOpen={isOpen} onClose={onClose || (() => {})} maxWidth="max-w-md" closeOnBackdropClick={!!onClose}>
+      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full overflow-hidden animate-slide-up my-auto">
         
         {/* Header visual */}
         <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-blue-950 text-white p-6 relative text-center">
@@ -224,6 +225,6 @@ export default function AuthLoginModal({
           </div>
         </form>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }
