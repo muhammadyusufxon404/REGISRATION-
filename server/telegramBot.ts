@@ -184,7 +184,7 @@ async function tryAcquireOrRenewLease(): Promise<boolean> {
     const leaseRef = doc(db, 'system_settings', 'telegram_bot_lease');
     const snap = await getDoc(leaseRef);
     const now = Date.now();
-    const LEASE_DURATION_MS = 25000;
+    const LEASE_DURATION_MS = 120000; // 2 minutes lease to minimize reads
 
     if (snap.exists()) {
       const data = snap.data();
@@ -219,7 +219,12 @@ async function tryAcquireOrRenewLease(): Promise<boolean> {
     }
     return true;
   } catch (err: any) {
-    console.warn('[TELEGRAM_BOT] Firestore lease notice:', err.message || err);
+    const isQuota = err?.message?.toLowerCase().includes('quota') || String(err).toLowerCase().includes('quota');
+    if (isQuota) {
+      console.warn('[TELEGRAM_BOT] Firestore daily read quota reached. Polling continues with active leader role.');
+    } else {
+      console.warn('[TELEGRAM_BOT] Firestore lease notice:', err.message || err);
+    }
     return true;
   }
 }
@@ -1158,14 +1163,14 @@ async function runPollingLoop() {
     }
 
     try {
-      // 1. Lease / Leader check every 10 seconds to coordinate across Railway replicas/processes
+      // 1. Lease / Leader check every 60 seconds (conservative to save Firestore read quota)
       const now = Date.now();
-      if (now - lastLeaseRenewal > 10000) {
+      if (now - lastLeaseRenewal > 60000) {
         const hasLease = await tryAcquireOrRenewLease();
         if (!hasLease) {
           botConfig.pollingStatus = 'standby';
           // Another instance is holding the lease (e.g. during Railway rolling deploy or multi-instance)
-          await sleepWithSignal(6000, pollingAbortController.signal);
+          await sleepWithSignal(15000, pollingAbortController.signal);
           continue;
         }
         lastLeaseRenewal = Date.now();

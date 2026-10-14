@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Student, Reminder, Branch, SuperAdminConfig, DEFAULT_BRANCH_ID, Targetologist } from '../types';
+import { Student, Reminder, Branch, SuperAdminConfig, DEFAULT_BRANCH_ID, Targetologist, StatisticsViewer } from '../types';
 import ModalOverlay from './ModalOverlay';
 import { 
   ShieldCheck, Lock, User, KeyRound, LogOut, Trash2, RefreshCw, 
   FileSpreadsheet, Users, BookOpen, GraduationCap, CheckCircle2, 
   X, AlertTriangle, Eye, EyeOff, Sparkles, Database, Activity,
-  Building2, Plus, Edit2, ArrowRight, Save, Calendar, Bot, Target
+  Building2, Plus, Edit2, ArrowRight, Save, Calendar, Bot, Target,
+  BarChart3
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -13,6 +14,7 @@ interface AdminPanelProps {
   reminders: Reminder[];
   branches?: Branch[];
   targetologists?: Targetologist[];
+  statisticsViewers?: StatisticsViewer[];
   adminConfig?: SuperAdminConfig;
   isAdminLoggedIn: boolean;
   onLogin: (user: string, pass: string) => boolean;
@@ -29,6 +31,9 @@ interface AdminPanelProps {
   onAddTargetologist?: (data: Omit<Targetologist, 'id' | 'createdAt'>) => Promise<boolean>;
   onUpdateTargetologist?: (id: string, data: Partial<Targetologist>) => Promise<boolean>;
   onDeleteTargetologist?: (id: string) => Promise<boolean>;
+  onAddStatisticsViewer?: (data: Omit<StatisticsViewer, 'id' | 'createdAt'>) => Promise<boolean>;
+  onUpdateStatisticsViewer?: (id: string, data: Partial<StatisticsViewer>) => Promise<boolean>;
+  onDeleteStatisticsViewer?: (id: string) => Promise<boolean>;
   onSelectBranchFilter?: (branchId: string) => void;
   onMigrateLegacyData?: () => Promise<{ updatedStudents: number; updatedReminders: number }>;
   onUpdateAdminConfig?: (newConfig: SuperAdminConfig) => Promise<boolean>;
@@ -162,6 +167,7 @@ export function AdminPanelModal({
   reminders,
   branches = [],
   targetologists = [],
+  statisticsViewers = [],
   adminConfig,
   onLogout,
   onClearAllData,
@@ -176,12 +182,15 @@ export function AdminPanelModal({
   onAddTargetologist,
   onUpdateTargetologist,
   onDeleteTargetologist,
+  onAddStatisticsViewer,
+  onUpdateStatisticsViewer,
+  onDeleteStatisticsViewer,
   onSelectBranchFilter,
   onMigrateLegacyData,
   onUpdateAdminConfig,
   onOpenTelegramModal
 }: AdminPanelProps & { isOpen: boolean; onClose: () => void }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'academics' | 'branches' | 'targetologists' | 'telegram' | 'security' | 'system'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'academics' | 'branches' | 'targetologists' | 'statistics_viewers' | 'telegram' | 'security' | 'system'>('overview');
   const [showAddBranch, setShowAddBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
   const [newBranchUser, setNewBranchUser] = useState('');
@@ -193,6 +202,15 @@ export function AdminPanelModal({
   const [newTargUser, setNewTargUser] = useState('');
   const [newTargPass, setNewTargPass] = useState('');
   const [newTargPhone, setNewTargPhone] = useState('+998 ');
+
+  // Statistics Viewer management state
+  const [showAddViewer, setShowAddViewer] = useState(false);
+  const [newViewerName, setNewViewerName] = useState('');
+  const [newViewerUser, setNewViewerUser] = useState('');
+  const [newViewerPass, setNewViewerPass] = useState('');
+  const [newViewerConfirmPass, setNewViewerConfirmPass] = useState('');
+  const [viewerStatusMsg, setViewerStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isSubmittingViewer, setIsSubmittingViewer] = useState(false);
 
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
   const [migrationMsg, setMigrationMsg] = useState('');
@@ -339,6 +357,103 @@ export function AdminPanelModal({
     }
   };
 
+  const handleCreateViewer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingViewer) return;
+    setViewerStatusMsg(null);
+
+    const cleanName = newViewerName.trim();
+    const cleanUser = newViewerUser.trim().toLowerCase();
+    const cleanPass = newViewerPass.trim();
+    const cleanConfirm = newViewerConfirmPass.trim();
+
+    if (!cleanName || !cleanUser || !cleanPass || !cleanConfirm) {
+      setViewerStatusMsg({ type: 'error', text: "Iltimos, barcha maydonlarni to'liq to'ldiring!" });
+      return;
+    }
+
+    if (cleanName.length < 2) {
+      setViewerStatusMsg({ type: 'error', text: "F.I.Sh. kamida 2 ta belgidan iborat bo'lishi kerak!" });
+      return;
+    }
+
+    if (cleanUser.length < 3) {
+      setViewerStatusMsg({ type: 'error', text: "Login kamida 3 ta belgidan iborat bo'lishi kerak!" });
+      return;
+    }
+
+    if (!/^[a-z0-9_.-]+$/.test(cleanUser)) {
+      setViewerStatusMsg({ type: 'error', text: "Loginda faqat lotin harflari, raqamlar va _ belgisi bo'lishi mumkin!" });
+      return;
+    }
+
+    // Check conflict with Super Admin
+    const adminUser = (adminConfig?.username || 'magistr').trim().toLowerCase();
+    if (cleanUser === adminUser) {
+      setViewerStatusMsg({ type: 'error', text: "Ushbu login Super Admin tomonidan band qilingan! Boshqa login tanlang." });
+      return;
+    }
+
+    // Check conflict with Branches
+    if (branches.some(b => b.username.toLowerCase() === cleanUser)) {
+      setViewerStatusMsg({ type: 'error', text: "Ushbu login biror-bir filial tomonidan band qilingan! Boshqa login tanlang." });
+      return;
+    }
+
+    // Check conflict with Targetologists
+    if (targetologists.some(t => t.username.toLowerCase() === cleanUser)) {
+      setViewerStatusMsg({ type: 'error', text: "Ushbu login targetolog tomonidan band qilingan! Boshqa login tanlang." });
+      return;
+    }
+
+    // Check conflict with existing statistics viewers
+    if (statisticsViewers.some(v => v.username.toLowerCase() === cleanUser)) {
+      setViewerStatusMsg({ type: 'error', text: "Ushbu loginli statistika kuzatuvchisi allaqachon mavjud! Boshqa login tanlang." });
+      return;
+    }
+
+    if (cleanPass.length < 4) {
+      setViewerStatusMsg({ type: 'error', text: "Parol kamida 4 ta belgidan iborat bo'lishi kerak!" });
+      return;
+    }
+
+    if (cleanPass !== cleanConfirm) {
+      setViewerStatusMsg({ type: 'error', text: "Kiritilgan parol va tasdiqlash paroli bir xil emas!" });
+      return;
+    }
+
+    setIsSubmittingViewer(true);
+    try {
+      if (onAddStatisticsViewer) {
+        const ok = await onAddStatisticsViewer({
+          name: cleanName,
+          username: cleanUser,
+          password: cleanPass,
+          role: 'statistics_viewer',
+          isActive: true
+        });
+
+        if (ok) {
+          setViewerStatusMsg({
+            type: 'success',
+            text: `Yangi statistika kuzatuvchisi muvaffaqiyatli yaratildi! Login: "${cleanUser}", Parol: "${cleanPass}".`
+          });
+          setNewViewerName('');
+          setNewViewerUser('');
+          setNewViewerPass('');
+          setNewViewerConfirmPass('');
+          setShowAddViewer(false);
+        } else {
+          setViewerStatusMsg({ type: 'error', text: "Kuzatuvchi hisobini saqlashda xatolik yuz berdi. Qayta urinib ko'ring." });
+        }
+      }
+    } catch (err) {
+      setViewerStatusMsg({ type: 'error', text: "Tizimda xatolik yuz berdi." });
+    } finally {
+      setIsSubmittingViewer(false);
+    }
+  };
+
   // Calculate academic stats
   const teacherStats: Record<string, number> = {};
   const subjectStats: Record<string, number> = {};
@@ -448,6 +563,19 @@ export function AdminPanelModal({
           >
             <Target className="w-4 h-4 text-indigo-600" />
             <span>Targetologlar ({targetologists.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('statistics_viewers')}
+            className={`py-3 px-4 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'statistics_viewers'
+                ? 'border-indigo-600 text-indigo-700 bg-white shadow-xs rounded-t-xl'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+            id="tab-admin-statistics-viewers"
+          >
+            <BarChart3 className="w-4 h-4 text-purple-600" />
+            <span>Statistika Kuzatuvchilari ({statisticsViewers.length})</span>
           </button>
 
           <button
@@ -1058,6 +1186,307 @@ export function AdminPanelModal({
                               onClick={async () => {
                                 if (window.confirm(`Haqiqatan ham "${targ.name}" targetologini o'chirmoqchimisiz?`)) {
                                   await onDeleteTargetologist(targ.id);
+                                }
+                              }}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
+                              title="O'chirish"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: STATISTIKA KUZATUVCHILARI */}
+          {activeTab === 'statistics_viewers' && (
+            <div className="space-y-6 animate-fade-in">
+              {/* Header Card */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200">
+                <div>
+                  <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-purple-600" />
+                    <span>Statistika Kuzatuvchilari Boshqaruvi</span>
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Ushbu rol barcha filiallar statistikasini va o‘quvchilar ro‘yxatini ko‘ra oladi, lekin ma’lumotlarni tahrirlay olmaydi.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddViewer(!showAddViewer);
+                    setViewerStatusMsg(null);
+                  }}
+                  className="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
+                  id="btn-admin-add-viewer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Statistika kuzatuvchisini yaratish</span>
+                </button>
+              </div>
+
+              {/* Status Banner */}
+              {viewerStatusMsg && (
+                <div className={`p-4 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 animate-fade-in ${
+                  viewerStatusMsg.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}>
+                  <div className="flex items-center gap-2">
+                    {viewerStatusMsg.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
+                    <span>{viewerStatusMsg.text}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setViewerStatusMsg(null)}
+                    className="text-slate-400 hover:text-slate-700 p-1"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Add Statistics Viewer Form */}
+              {showAddViewer && (
+                <form
+                  onSubmit={handleCreateViewer}
+                  className="p-5 bg-purple-50/50 border border-purple-200 rounded-2xl space-y-4 animate-slide-up shadow-sm"
+                >
+                  <div className="flex items-center justify-between border-b border-purple-100 pb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
+                        <BarChart3 className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h5 className="text-xs font-extrabold text-purple-950 uppercase tracking-wider">
+                          Yangi Statistika Kuzatuvchisini Yaratish
+                        </h5>
+                        <p className="text-[11px] text-purple-700">
+                          Faqat Super Admin tomonidan yaratiladi va rol avtomatik biriktiriladi.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddViewer(false)}
+                      className="text-slate-400 hover:text-slate-600 text-xs p-1"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        1. F.I.Sh. (Ism-familiya) <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Masalan: Dilshod Qodirov"
+                        value={newViewerName}
+                        onChange={(e) => setNewViewerName(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:border-purple-500"
+                        id="input-viewer-name"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        2. Login (username) <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Masalan: dilshod_stat"
+                        value={newViewerUser}
+                        onChange={(e) => setNewViewerUser(e.target.value.toLowerCase().replace(/\s+/g, ''))}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-500"
+                        id="input-viewer-username"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        3. Vaqtinchalik parol <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Kamida 4 ta belgi"
+                        value={newViewerPass}
+                        onChange={(e) => setNewViewerPass(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-500"
+                        id="input-viewer-password"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        4. Parolni tasdiqlash <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Parolni qayta kiriting"
+                        value={newViewerConfirmPass}
+                        onChange={(e) => setNewViewerConfirmPass(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-500"
+                        id="input-viewer-confirm-password"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Fixed Role Indication */}
+                  <div className="p-3 bg-purple-100/60 rounded-xl border border-purple-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-purple-950">
+                    <div className="flex items-center gap-2">
+                      <Lock className="w-3.5 h-3.5 text-purple-700 shrink-0" />
+                      <span>
+                        <strong>Belgilangan rol:</strong> Statistika kuzatuvchisi (<span className="font-mono font-bold text-purple-800">statistics_viewer</span>)
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-purple-700 bg-white/80 px-2.5 py-0.5 rounded-md border border-purple-200 self-start sm:self-auto">
+                      🔒 O'zgartirib bo'lmaydi (Faqat ko'rish huquqi)
+                    </span>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddViewer(false)}
+                      disabled={isSubmittingViewer}
+                      className="px-3.5 py-2 bg-white border border-slate-200 text-slate-700 text-xs font-bold rounded-xl hover:bg-slate-50 transition cursor-pointer disabled:opacity-50"
+                    >
+                      Bekor qilish
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmittingViewer}
+                      className="px-5 py-2 bg-purple-600 text-white text-xs font-extrabold rounded-xl hover:bg-purple-700 transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-60"
+                      id="btn-submit-create-viewer"
+                    >
+                      {isSubmittingViewer ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Yaratilmoqda...</span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Yaratish</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Statistics Viewers List */}
+              <div className="space-y-3">
+                {statisticsViewers.length === 0 ? (
+                  <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-400">
+                    <BarChart3 className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                    <p className="font-bold text-xs text-slate-600">Hozircha statistika kuzatuvchilari mavjud emas</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      "Statistika kuzatuvchisini yaratish" tugmasini bosib yangi kuzatuvchi yarating
+                    </p>
+                  </div>
+                ) : (
+                  statisticsViewers.map(viewer => {
+                    const showP = visiblePasswords[viewer.id] || false;
+
+                    return (
+                      <div
+                        key={viewer.id}
+                        className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold shrink-0 ${
+                            viewer.isActive 
+                              ? 'bg-purple-50 text-purple-600 border border-purple-200' 
+                              : 'bg-slate-200 text-slate-500'
+                          }`}>
+                            <BarChart3 className="w-5 h-5" />
+                          </div>
+
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h5 className="text-xs font-black text-slate-900">{viewer.name}</h5>
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200">
+                                statistics_viewer
+                              </span>
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                viewer.isActive 
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              }`}>
+                                {viewer.isActive ? '● Faol' : '○ Nofaol'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-4 text-xs text-slate-500 mt-1 flex-wrap">
+                              <span className="font-mono">
+                                Login: <strong className="text-slate-800">{viewer.username}</strong>
+                              </span>
+                              
+                              <div className="flex items-center gap-1 font-mono">
+                                <span>Parol:</span>
+                                <strong className="text-slate-800">
+                                  {showP ? viewer.password : '••••••••'}
+                                </strong>
+                                <button
+                                  type="button"
+                                  onClick={() => togglePass(viewer.id)}
+                                  className="text-slate-400 hover:text-slate-600 ml-1 cursor-pointer"
+                                  title={showP ? "Parolni yashirish" : "Parolni ko'rsatish"}
+                                >
+                                  {showP ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+
+                              {viewer.createdAt && (
+                                <span className="text-[11px] text-slate-400">
+                                  Yaratilgan: {viewer.createdAt.split('T')[0]}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 self-end sm:self-center">
+                          {onUpdateStatisticsViewer && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await onUpdateStatisticsViewer(viewer.id, { isActive: !viewer.isActive });
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                viewer.isActive
+                                  ? 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                              }`}
+                            >
+                              {viewer.isActive ? 'Deaktivatsiya' : 'Faollashtirish'}
+                            </button>
+                          )}
+
+                          {onDeleteStatisticsViewer && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (window.confirm(`Haqiqatan ham "${viewer.name}" statistika kuzatuvchisi hisobini o'chirmoqchimisiz?`)) {
+                                  await onDeleteStatisticsViewer(viewer.id);
                                 }
                               }}
                               className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition cursor-pointer"

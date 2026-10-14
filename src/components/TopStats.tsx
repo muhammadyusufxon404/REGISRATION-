@@ -15,6 +15,7 @@ interface TopStatsProps {
   onExportWeeklyStats: () => void;
   onExportAllStudents: () => void;
   onClearAllData: () => void;
+  readOnly?: boolean;
 }
 
 export default function TopStats({
@@ -24,7 +25,8 @@ export default function TopStats({
   onExportDailyStats,
   onExportWeeklyStats,
   onExportAllStudents,
-  onClearAllData
+  onClearAllData,
+  readOnly = false
 }: TopStatsProps) {
   const total = students.length;
   const todayStr = getTodayDate();
@@ -193,16 +195,18 @@ export default function TopStats({
             <span>Barcha Baza</span>
           </button>
 
-          {/* Ma'lumotlarni tozalash tugmasi */}
-          <button
-            onClick={onClearAllData}
-            title="Barcha ma'lumotlarni tozalash"
-            className="btn text-rose-600 hover:bg-rose-50 border-rose-200 flex items-center gap-1.5"
-            id="btn-clear-database-trigger"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Tozalash</span>
-          </button>
+          {/* Ma'lumotlarni tozalash tugmasi (faqat adminlar uchun, statistika kuzatuvchisiga ko'rinmaydi) */}
+          {!readOnly && (
+            <button
+              onClick={onClearAllData}
+              title="Barcha ma'lumotlarni tozalash"
+              className="btn text-rose-600 hover:bg-rose-50 border-rose-200 flex items-center gap-1.5"
+              id="btn-clear-database-trigger"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Tozalash</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

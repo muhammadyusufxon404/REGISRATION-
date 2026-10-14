@@ -17,6 +17,7 @@ export const LEAD_SOURCES = [
   'Telegram',
   'Instagram',
   'Do‘sti tavsiya qilgan',
+  'MyFriend',
   'O‘qituvchini eshitib kelgan',
   'Magistrni o‘zi bilardi',
   'Boshqa...'
@@ -50,12 +51,24 @@ export const DEFAULT_ADMIN_CONFIG: SuperAdminConfig = {
 };
 
 export interface AuthSession {
-  role: 'superadmin' | 'branch' | 'targetolog';
+  role: 'superadmin' | 'branch' | 'targetolog' | 'statistics_viewer';
   username: string;
+  name?: string;
   branchId?: string;
   branchName?: string;
   targetologistId?: string;
   targetologistName?: string;
+}
+
+export interface StatisticsViewer {
+  id: string;          // e.g., 'sv-1001'
+  name: string;        // F.I.Sh
+  username: string;    // Login
+  password: string;    // Vaqtinchalik yoki o'rnatilgan parol
+  role: 'statistics_viewer';
+  isActive: boolean;
+  createdAt: string;   // YYYY-MM-DD
+  phone?: string;
 }
 
 export interface Targetologist {

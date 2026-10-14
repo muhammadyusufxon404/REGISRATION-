@@ -21,6 +21,7 @@ interface ExcelTableProps {
   onExportDailyStats?: () => void;
   onExportWeeklyStats?: () => void;
   onExportAllStudents?: () => void;
+  readOnly?: boolean;
 }
 
 export const TABLE_COLUMNS = [
@@ -76,7 +77,8 @@ export default function ExcelTable({
   onSelectStatusFilter,
   onExportDailyStats,
   onExportWeeklyStats,
-  onExportAllStudents
+  onExportAllStudents,
+  readOnly = false
 }: ExcelTableProps) {
   // Column visibility state persisted in localStorage
   const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>(() => {
@@ -240,8 +242,8 @@ export default function ExcelTable({
 
   // Start cell editing
   const handleCellDoubleClick = (studentId: string, field: keyof Student, currentValue: any) => {
-    // Immutable fields cannot be edited inline
-    if (field === 'id' || field === 'registeredAt') return;
+    // Immutable fields and readOnly mode cannot be edited inline
+    if (readOnly || field === 'id' || field === 'registeredAt') return;
     
     setEditableCell({ studentId, field });
     setEditValue(String(currentValue || ''));
@@ -325,7 +327,8 @@ export default function ExcelTable({
       result = result.filter(s => {
         const src = s.source || '';
         if (selectedSourceFilter === 'Boshqa...') {
-          return !LEAD_SOURCES.slice(0, 5).includes(src as any);
+          const standardSources = LEAD_SOURCES.filter(ls => ls !== 'Boshqa...');
+          return !standardSources.some(ls => ls.toLowerCase() === src.toLowerCase());
         }
         return src === selectedSourceFilter;
       });
@@ -393,6 +396,7 @@ export default function ExcelTable({
   // Handle Quick Add Submit
   const handleQuickAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     if (!quickStudent.name.trim() || !quickStudent.phone.trim() || !quickStudent.phone2.trim()) {
       alert("Iltimos, ism-familiya, telefon 1 va telefon 2 (ikkinchi telefon) raqamlarini to'liq kiriting!");
       return;
@@ -441,6 +445,14 @@ export default function ExcelTable({
       colorClass = "bg-slate-100 text-slate-800 border-slate-300/80 hover:bg-slate-200/90";
     }
 
+    if (readOnly) {
+      return (
+        <div className={`text-xs font-bold px-3 py-1.5 rounded-full border text-center shadow-xs ${colorClass}`}>
+          {currentStatus}
+        </div>
+      );
+    }
+
     return (
       <div className="relative inline-block w-full">
         <select
@@ -465,6 +477,7 @@ export default function ExcelTable({
     if (source === 'Telegram') return "bg-sky-50 text-sky-700 border-sky-200";
     if (source === 'Instagram') return "bg-pink-50 text-pink-700 border-pink-200";
     if (source.includes('Do‘sti') || source.includes("Do'sti")) return "bg-amber-50 text-amber-800 border-amber-200";
+    if (source === 'MyFriend' || source.toLowerCase().includes('myfriend')) return "bg-purple-50 text-purple-700 border-purple-200";
     if (source.includes('O‘qituvchi') || source.includes("O'qituvchi")) return "bg-teal-50 text-teal-700 border-teal-200";
     if (source.includes('Magistr') || source.includes('o‘zi bilardi') || source.includes("o'zi bilardi")) return "bg-indigo-50 text-indigo-700 border-indigo-200";
     return "bg-slate-100 text-slate-800 border-slate-200";
@@ -1391,11 +1404,13 @@ export default function ExcelTable({
                           {/* Holat tanlash: Keladi, Ko'tarmadi, Ochiq chiqdi */}
                           <div className="relative">
                             <select
+                              disabled={readOnly}
                               value={student.callStatus || ''}
                               onChange={(e) => {
+                                if (readOnly) return;
                                 onUpdateStudent(student.id, { callStatus: e.target.value });
                               }}
-                              className={`w-full text-xs font-bold rounded-lg border px-2 py-1 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400 transition shadow-2xs ${
+                              className={`w-full text-xs font-bold rounded-lg border px-2 py-1 ${readOnly ? 'cursor-default opacity-90' : 'cursor-pointer'} focus:outline-none focus:ring-2 focus:ring-emerald-400 transition shadow-2xs ${
                                 student.callStatus === '🟢 Keladi'
                                   ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
                                   : student.callStatus === '🔴 Ko‘tarmadi'
@@ -1404,7 +1419,7 @@ export default function ExcelTable({
                                   ? 'bg-amber-50 text-amber-900 border-amber-300'
                                   : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
                               }`}
-                              title="Qo'ng'iroq holatini tanlang (baza avtomatik saqlanadi)"
+                              title={readOnly ? "Qo'ng'iroq holati" : "Qo'ng'iroq holatini tanlang (baza avtomatik saqlanadi)"}
                             >
                               <option value="">— Holatni tanlang —</option>
                               {CALL_STATUS_OPTIONS.map((opt) => (
@@ -1418,21 +1433,24 @@ export default function ExcelTable({
                           {/* Kommentariya bloki: ko'rish va tahrirlash */}
                           <button
                             type="button"
-                            onClick={() => openCallModal(student)}
-                            className={`flex items-center justify-between gap-1 text-[11px] px-2 py-1 rounded-md border transition text-left cursor-pointer group/callcmt ${
+                            onClick={() => !readOnly && openCallModal(student)}
+                            disabled={readOnly}
+                            className={`flex items-center justify-between gap-1 text-[11px] px-2 py-1 rounded-md border transition text-left ${readOnly ? 'cursor-default' : 'cursor-pointer group/callcmt'} ${
                               student.callComment
                                 ? 'bg-white text-slate-800 border-slate-200 hover:border-emerald-400 shadow-2xs'
                                 : 'bg-slate-50 text-slate-400 border-dashed border-slate-200 hover:border-blue-300 hover:text-blue-600 hover:bg-blue-50/50'
                             }`}
-                            title={student.callComment ? `Izoh: "${student.callComment}" (bosing va tahrirlang)` : "Qo'ng'iroq izohini yozish uchun bosing"}
+                            title={student.callComment ? `Izoh: "${student.callComment}"` : "Qo'ng'iroq izohi"}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
                               <MessageSquare className={`w-3 h-3 shrink-0 ${student.callComment ? 'text-emerald-600' : 'text-slate-400 group-hover/callcmt:text-blue-600'}`} />
                               <span className="truncate max-w-[150px] font-medium">
-                                {student.callComment ? student.callComment : '+ Izoh yozish'}
+                                {student.callComment ? student.callComment : (readOnly ? '—' : '+ Izoh yozish')}
                               </span>
                             </div>
-                            <Edit3 className="w-2.5 h-2.5 text-slate-300 opacity-0 group-hover/callcmt:opacity-100 transition shrink-0" />
+                            {!readOnly && (
+                              <Edit3 className="w-2.5 h-2.5 text-slate-300 opacity-0 group-hover/callcmt:opacity-100 transition shrink-0" />
+                            )}
                           </button>
                         </div>
                       </td>
@@ -1488,18 +1506,20 @@ export default function ExcelTable({
                           >
                             <Eye className="w-4 h-4" />
                           </button>
-                          <button
-                            onClick={() => {
-                              if (window.confirm(`${student.name} ma'lumotlarini o'chirishni tasdiqlaysizmi?`)) {
-                                onDeleteStudent(student.id);
-                              }
-                            }}
-                            className="p-1.5 hover:bg-rose-50 text-rose-500 hover:text-rose-700 rounded transition cursor-pointer"
-                            title="O'chirish"
-                            id={`delete-btn-${student.id}`}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {!readOnly && (
+                            <button
+                              onClick={() => {
+                                if (window.confirm(`${student.name} ma'lumotlarini o'chirishni tasdiqlaysizmi?`)) {
+                                  onDeleteStudent(student.id);
+                                }
+                              }}
+                              className="p-1.5 hover:bg-rose-50 text-rose-500 hover:text-rose-700 rounded transition cursor-pointer"
+                              title="O'chirish"
+                              id={`delete-btn-${student.id}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     )}
@@ -1517,17 +1537,21 @@ export default function ExcelTable({
         <div className="flex items-center gap-4">
           <span className="font-bold text-slate-700">Jami o'quvchilar: {filteredAndSortedStudents.length} ta ({students.length} tadan)</span>
           <span className="hidden sm:inline-block">|</span>
-          <span className="hidden sm:inline">O'quvchi ustiga bosing: batafsil ma'lumot, kataklarni ikki marta bosib tahrirlang</span>
+          <span className="hidden sm:inline">
+            {readOnly ? "O'quvchi ustiga bosing: batafsil ma'lumot (ko'rish rejimi)" : "O'quvchi ustiga bosing: batafsil ma'lumot, kataklarni ikki marta bosib tahrirlang"}
+          </span>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowQuickAdder(!showQuickAdder)}
-            className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
-            id="btn-footer-toggle-quick-adder"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{showQuickAdder ? "Formani yopish" : "+ Yangi murojaat qo'shish"}</span>
-          </button>
+          {!readOnly && (
+            <button
+              onClick={() => setShowQuickAdder(!showQuickAdder)}
+              className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
+              id="btn-footer-toggle-quick-adder"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{showQuickAdder ? "Formani yopish" : "+ Yangi murojaat qo'shish"}</span>
+            </button>
+          )}
           <span className="font-semibold px-2.5 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px]">
             ● CRM DB Bulutda saqlanmoqda
           </span>
@@ -1540,6 +1564,7 @@ export default function ExcelTable({
         onClose={() => setSelectedDetailStudent(null)}
         onUpdateStudent={onUpdateStudent}
         onDeleteStudent={onDeleteStudent}
+        readOnly={readOnly}
       />
 
       {/* 1. USTUNLAR SOZLASH MODALI */}

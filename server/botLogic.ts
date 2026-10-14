@@ -421,6 +421,7 @@ export const CANONICAL_SOURCES = [
   'Telegram',
   'Instagram',
   'Do‘sti tavsiya qilgan',
+  'MyFriend',
   'O‘qituvchini eshitib kelgan',
   'MAGISTRni o‘zi bilardi',
   'Boshqa'
@@ -450,12 +451,17 @@ export function normalizeLeadSource(rawSource?: string): string {
     return 'Do‘sti tavsiya qilgan';
   }
 
-  // 5. O‘qituvchini eshitib kelgan
+  // 5. MyFriend
+  if (s === 'myfriend' || s.includes('myfriend') || s.includes('my friend')) {
+    return 'MyFriend';
+  }
+
+  // 6. O‘qituvchini eshitib kelgan
   if (s.includes('o‘qituvchi') || s.includes("o'qituvchi") || s.includes('o`qituvchi') || s.includes('ustoz') || s.includes('eshitib')) {
     return 'O‘qituvchini eshitib kelgan';
   }
 
-  // 6. MAGISTRni o‘zi bilardi
+  // 7. MAGISTRni o‘zi bilardi
   if (s.includes('magistr') || s.includes('o‘zi bilardi') || s.includes("o'zi bilardi") || s.includes('o`zi bilardi')) {
     return 'MAGISTRni o‘zi bilardi';
   }
@@ -474,6 +480,7 @@ export function getSourceEmoji(sourceName: string): string {
   if (s.includes('telegram')) return '📱';
   if (s.includes('instagram')) return '📸';
   if (s.includes('do‘st') || s.includes("do'st") || s.includes('tavsiya')) return '👥';
+  if (s.includes('myfriend') || s.includes('my friend')) return '🤝';
   if (s.includes('o‘qituvchi') || s.includes("o'qituvchi") || s.includes('ustoz')) return '👨‍🏫';
   if (s.includes('magistr')) return '🏫';
   if (s.includes('boshqa')) return '📝';

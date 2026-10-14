@@ -129,5 +129,21 @@ service cloud.firestore {
       allow create, update: if isValidId(linkId) && isValidRegistrationLink(incoming());
       allow delete: if isValidId(linkId);
     }
+
+    function isValidStatisticsViewer(data) {
+      return data.keys().hasAll(['id', 'name', 'username', 'password', 'isActive'])
+        && data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.username is string && data.username.size() > 0 && data.username.size() <= 100
+        && data.password is string && data.password.size() > 0 && data.password.size() <= 100
+        && data.isActive is bool;
+    }
+
+    // Statistics Viewer accounts collection rules
+    match /statistics_viewers/{viewerId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(viewerId) && isValidStatisticsViewer(incoming());
+      allow delete: if isValidId(viewerId);
+    }
   }
 }

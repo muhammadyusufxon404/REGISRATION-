@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Branch, AuthSession, SuperAdminConfig, DEFAULT_ADMIN_CONFIG, Targetologist } from '../types';
+import { Branch, AuthSession, SuperAdminConfig, DEFAULT_ADMIN_CONFIG, Targetologist, StatisticsViewer } from '../types';
 import ModalOverlay from './ModalOverlay';
 import { 
   Lock, User, KeyRound, Eye, EyeOff, ShieldCheck, 
@@ -11,6 +11,7 @@ interface AuthLoginModalProps {
   onLoginSuccess: (session: AuthSession) => void;
   branches: Branch[];
   targetologists?: Targetologist[];
+  statisticsViewers?: StatisticsViewer[];
   adminConfig?: SuperAdminConfig;
   onClose?: () => void;
 }
@@ -20,6 +21,7 @@ export default function AuthLoginModal({
   onLoginSuccess,
   branches,
   targetologists = [],
+  statisticsViewers = [],
   adminConfig,
   onClose
 }: AuthLoginModalProps) {
@@ -104,7 +106,31 @@ export default function AuthLoginModal({
       return;
     }
 
-    // 4. Fallback check for default targetolog if targetologists not loaded yet
+    // 4. Check Statistics Viewers (Statistika kuzatuvchisi)
+    const matchingViewer = statisticsViewers.find(
+      v => v.username.toLowerCase() === cleanUser
+    );
+
+    if (matchingViewer) {
+      if (matchingViewer.password !== cleanPass) {
+        setErrorMessage("Parol noto'g'ri! Iltimos, tekshirib qayta kiriting.");
+        return;
+      }
+
+      if (!matchingViewer.isActive) {
+        setErrorMessage("Ushbu statistika kuzatuvchisi hisobi faol emas (deaktivatsiya qilingan). Super Adminga murojaat qiling.");
+        return;
+      }
+
+      onLoginSuccess({
+        role: 'statistics_viewer',
+        username: matchingViewer.username,
+        name: matchingViewer.name
+      });
+      return;
+    }
+
+    // 5. Fallback check for default targetolog if targetologists not loaded yet
     if (cleanUser === 'targetolog' && cleanPass === '7777') {
       onLoginSuccess({
         role: 'targetolog',
@@ -115,7 +141,7 @@ export default function AuthLoginModal({
       return;
     }
 
-    // 5. Fallback check for default guliston1 if branches not loaded yet
+    // 6. Fallback check for default guliston1 if branches not loaded yet
     if (cleanUser === 'guliston1' && cleanPass === '7777') {
       onLoginSuccess({
         role: 'branch',

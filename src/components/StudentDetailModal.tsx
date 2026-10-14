@@ -13,13 +13,15 @@ interface StudentDetailModalProps {
   onClose: () => void;
   onUpdateStudent: (id: string, updatedFields: Partial<Student>) => void;
   onDeleteStudent: (id: string) => void;
+  readOnly?: boolean;
 }
 
 export default function StudentDetailModal({
   student,
   onClose,
   onUpdateStudent,
-  onDeleteStudent
+  onDeleteStudent,
+  readOnly = false
 }: StudentDetailModalProps) {
   if (!student) return null;
 
@@ -27,18 +29,20 @@ export default function StudentDetailModal({
   const [formData, setFormData] = useState<Student>({ ...student });
   
   // Custom source state for "Boshqa..." option
+  const standardSources = LEAD_SOURCES.filter(s => s !== 'Boshqa...');
   const initialIsCustom = !!(
     student.source && 
-    !LEAD_SOURCES.slice(0, 5).includes(student.source as any)
+    !standardSources.some(s => s.toLowerCase() === (student.source || '').trim().toLowerCase())
   );
   const [selectedSource, setSelectedSource] = useState<string>(
     initialIsCustom ? 'Boshqa...' : (student.source || 'Telegram')
   );
   const [customSourceText, setCustomSourceText] = useState<string>(
-    initialIsCustom ? student.source.replace(/^Boshqa:\s*/i, '') : ''
+    initialIsCustom ? (student.source || '').replace(/^Boshqa:\s*/i, '') : ''
   );
 
   const handleSave = () => {
+    if (readOnly) return;
     if (!formData.name?.trim() || !formData.phone?.trim() || !formData.phone2?.trim()) {
       alert("Iltimos, ism-familiya, telefon 1 va telefon 2 (ikkinchi telefon) raqamlarini to'liq kiriting!");
       return;
@@ -58,11 +62,13 @@ export default function StudentDetailModal({
   };
 
   const handleStatusChange = (newStatus: StudentStatus) => {
+    if (readOnly) return;
     setFormData(prev => ({ ...prev, status: newStatus }));
     onUpdateStudent(student.id, { status: newStatus });
   };
 
   const handleDelete = () => {
+    if (readOnly) return;
     if (window.confirm(`Haqiqatan ham ${student.name} ma'lumotlarini o'chirmoqchimisiz?`)) {
       onDeleteStudent(student.id);
       onClose();
@@ -119,19 +125,25 @@ export default function StudentDetailModal({
               <span className="text-sm font-extrabold text-blue-600">{student.status}</span>
             </div>
 
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-slate-600 font-semibold">O'zgartirish:</label>
-              <select
-                value={student.status}
-                onChange={(e) => handleStatusChange(e.target.value as StudentStatus)}
-                className="bg-white border border-slate-300 text-slate-900 text-xs font-bold rounded-lg px-3 py-1.5 focus:outline-none focus:border-blue-500 cursor-pointer shadow-2xs"
-                id="modal-select-student-status"
-              >
-                {STATUS_OPTIONS.map(opt => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </select>
-            </div>
+            {!readOnly ? (
+              <div className="flex items-center gap-2">
+                <label className="text-xs text-slate-600 font-semibold">O'zgartirish:</label>
+                <select
+                  value={student.status}
+                  onChange={(e) => handleStatusChange(e.target.value as StudentStatus)}
+                  className="bg-white border border-slate-300 text-slate-900 text-xs font-bold rounded-lg px-3 py-1.5 focus:outline-none focus:border-blue-500 cursor-pointer shadow-2xs"
+                  id="modal-select-student-status"
+                >
+                  {STATUS_OPTIONS.map(opt => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <span className="text-[11px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-lg">
+                Faqat ko‘rish (Statistika kuzatuvchisi)
+              </span>
+            )}
           </div>
 
           {isEditing ? (
@@ -501,16 +513,22 @@ export default function StudentDetailModal({
 
         {/* Footer actions */}
         <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-          <button
-            onClick={handleDelete}
-            className="px-3.5 py-2 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-            id="btn-modal-delete-student"
-          >
-            <Trash2 className="w-4 h-4" /> O'chirish
-          </button>
+          {!readOnly ? (
+            <button
+              onClick={handleDelete}
+              className="px-3.5 py-2 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              id="btn-modal-delete-student"
+            >
+              <Trash2 className="w-4 h-4" /> O'chirish
+            </button>
+          ) : (
+            <div className="text-xs text-slate-500 font-medium italic">
+              O‘zgartirish huquqi mavjud emas
+            </div>
+          )}
 
           <div className="flex items-center gap-2">
-            {!isEditing ? (
+            {!isEditing && !readOnly ? (
               <button
                 onClick={() => setIsEditing(true)}
                 className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"

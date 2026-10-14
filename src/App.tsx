@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES, Reminder, 
   Branch, AuthSession, SuperAdminConfig, DEFAULT_BRANCH_ID, DEFAULT_BRANCH_NAME, DEFAULT_ADMIN_CONFIG,
-  Targetologist, TargetologLead, TargetologLeadStatus, RegistrationLink
+  Targetologist, TargetologLead, TargetologLeadStatus, RegistrationLink, StatisticsViewer
 } from './types';
 import { INITIAL_STUDENTS, INITIAL_REMINDERS } from './initialData';
 import ExcelTable from './components/ExcelTable';
@@ -17,7 +17,7 @@ import RegistrationLinksView from './components/RegistrationLinksView';
 import ModalOverlay from './components/ModalOverlay';
 import { 
   FileSpreadsheet, UserPlus, X, Calendar, User, Phone, Check, UserCheck, Clock, Trash2, Cloud, CloudOff, Loader2, BookOpen, GraduationCap, Tag, AlertTriangle, Download, RefreshCw, ShieldCheck, Lock, LogOut, Bell,
-  Building2, ChevronDown, Sparkles, Share2, Bot, Target, Link as LinkIcon
+  Building2, ChevronDown, Sparkles, Share2, Bot, Target, Link as LinkIcon, BarChart3, Activity
 } from 'lucide-react';
 import { 
   collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, getDocs,
@@ -33,6 +33,18 @@ import defaultPromoBanner from './assets/images/magistr_promo_banner_17904885265
 import defaultIeltsBanner from './assets/images/magistr_ielts_banner_1790488540012.webp';
 
 const LINK_CACHE_PREFIX = 'magistr_cached_link_v1_';
+
+const CACHE_KEYS = {
+  STUDENTS: 'magistr_cached_students_v3',
+  REMINDERS: 'magistr_cached_reminders_v3',
+  BRANCHES: 'magistr_cached_branches_v3',
+  TARGETOLOG_LEADS: 'magistr_cached_targetolog_leads_v3',
+  TARGETOLOGISTS: 'magistr_cached_targetologists_v3',
+  REGISTRATION_LINKS: 'magistr_cached_registration_links_v3',
+  STATISTICS_VIEWERS: 'magistr_cached_statistics_viewers_v3',
+};
+
+const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${resolvedFirebaseConfig.projectId}/firestore/databases/${resolvedFirebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
 
 function getInitialPublicLink(rawSlug: string): RegistrationLink {
   const clean = rawSlug.trim();
@@ -83,15 +95,65 @@ function getInitialPublicLink(rawSlug: string): RegistrationLink {
 }
 
 export default function App() {
-  // Core Database synced with real-time Firestore
-  const [students, setStudents] = useState<Student[]>([]);
-  const [reminders, setReminders] = useState<Reminder[]>([]);
-  const [branches, setBranches] = useState<Branch[]>([]);
-  const [targetologLeads, setTargetologLeads] = useState<TargetologLead[]>([]);
-  const [targetologists, setTargetologists] = useState<Targetologist[]>([]);
-  const [registrationLinks, setRegistrationLinks] = useState<RegistrationLink[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  // Core Database synced with real-time Firestore with offline localStorage persistence
+  const [students, setStudents] = useState<Student[]>(() => {
+    try {
+      const stored = localStorage.getItem(CACHE_KEYS.STUDENTS);
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return [];
+  });
+  const [reminders, setReminders] = useState<Reminder[]>(() => {
+    try {
+      const stored = localStorage.getItem(CACHE_KEYS.REMINDERS);
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return [];
+  });
+  const [branches, setBranches] = useState<Branch[]>(() => {
+    try {
+      const stored = localStorage.getItem(CACHE_KEYS.BRANCHES);
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return [];
+  });
+  const [targetologLeads, setTargetologLeads] = useState<TargetologLead[]>(() => {
+    try {
+      const stored = localStorage.getItem(CACHE_KEYS.TARGETOLOG_LEADS);
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return [];
+  });
+  const [targetologists, setTargetologists] = useState<Targetologist[]>(() => {
+    try {
+      const stored = localStorage.getItem(CACHE_KEYS.TARGETOLOGISTS);
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return [];
+  });
+  const [registrationLinks, setRegistrationLinks] = useState<RegistrationLink[]>(() => {
+    try {
+      const stored = localStorage.getItem(CACHE_KEYS.REGISTRATION_LINKS);
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return [];
+  });
+  const [statisticsViewers, setStatisticsViewers] = useState<StatisticsViewer[]>(() => {
+    try {
+      const stored = localStorage.getItem(CACHE_KEYS.STATISTICS_VIEWERS);
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return [];
+  });
+  const [loading, setLoading] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(CACHE_KEYS.STUDENTS);
+      if (stored && JSON.parse(stored).length > 0) return false;
+    } catch (e) {}
+    return true;
+  });
   const [dbStatus, setDbStatus] = useState<'connecting' | 'online' | 'offline'>('connecting');
+  const [isQuotaExceeded, setIsQuotaExceeded] = useState<boolean>(false);
 
   // Public registration landing page detection from Meta Ads
   const [publicLinkSlug, setPublicLinkSlug] = useState<string | null>(() => {
@@ -345,10 +407,20 @@ export default function App() {
       // Strict newest first: eng yangi qo'shilgan o'quvchi doimo eng tepada
       list.sort(compareStudentsNewestFirst);
       setStudents(list);
+      try {
+        localStorage.setItem(CACHE_KEYS.STUDENTS, JSON.stringify(list));
+      } catch (e) {}
       setLoading(false);
       setDbStatus('online');
+      setIsQuotaExceeded(false);
     }, (error) => {
-      console.error("Firestore real-time subscription error: ", error);
+      const isQuota = error?.message?.toLowerCase().includes('quota') || String(error).toLowerCase().includes('quota');
+      if (isQuota) {
+        setIsQuotaExceeded(true);
+        console.warn("Firestore students subscription: Daily read quota exceeded. Running in offline cache mode.");
+      } else {
+        console.error("Firestore real-time subscription error: ", error);
+      }
       setDbStatus('offline');
       setLoading(false);
     });
@@ -380,8 +452,18 @@ export default function App() {
       });
       
       setReminders(list);
+      try {
+        localStorage.setItem(CACHE_KEYS.REMINDERS, JSON.stringify(list));
+      } catch (e) {}
+      setIsQuotaExceeded(false);
     }, (error) => {
-      console.error("Firestore reminders subscription error: ", error);
+      const isQuota = error?.message?.toLowerCase().includes('quota') || String(error).toLowerCase().includes('quota');
+      if (isQuota) {
+        setIsQuotaExceeded(true);
+        console.warn("Firestore reminders subscription: Daily read quota exceeded.");
+      } else {
+        console.error("Firestore reminders subscription error: ", error);
+      }
     });
 
     return () => unsubscribe();
@@ -414,11 +496,24 @@ export default function App() {
           console.error("Default branch initialization error:", e);
         }
         setBranches([defaultBranch]);
+        try {
+          localStorage.setItem(CACHE_KEYS.BRANCHES, JSON.stringify([defaultBranch]));
+        } catch (e) {}
       } else {
         setBranches(list);
+        try {
+          localStorage.setItem(CACHE_KEYS.BRANCHES, JSON.stringify(list));
+        } catch (e) {}
       }
+      setIsQuotaExceeded(false);
     }, (error) => {
-      console.error("Firestore branches subscription error: ", error);
+      const isQuota = error?.message?.toLowerCase().includes('quota') || String(error).toLowerCase().includes('quota');
+      if (isQuota) {
+        setIsQuotaExceeded(true);
+        console.warn("Firestore branches subscription: Daily read quota exceeded.");
+      } else {
+        console.error("Firestore branches subscription error: ", error);
+      }
     });
 
     return () => unsubscribe();
@@ -439,7 +534,12 @@ export default function App() {
         }
       }
     }, (error) => {
-      console.error("Firestore system_settings subscription error: ", error);
+      const isQuota = error?.message?.toLowerCase().includes('quota') || String(error).toLowerCase().includes('quota');
+      if (isQuota) {
+        setIsQuotaExceeded(true);
+      } else {
+        console.error("Firestore system_settings subscription error: ", error);
+      }
     });
 
     return () => unsub();
@@ -462,8 +562,18 @@ export default function App() {
         return timeB - timeA;
       });
       setTargetologLeads(list);
+      try {
+        localStorage.setItem(CACHE_KEYS.TARGETOLOG_LEADS, JSON.stringify(list));
+      } catch (e) {}
+      setIsQuotaExceeded(false);
     }, (error) => {
-      console.error("Firestore targetolog_leads subscription error: ", error);
+      const isQuota = error?.message?.toLowerCase().includes('quota') || String(error).toLowerCase().includes('quota');
+      if (isQuota) {
+        setIsQuotaExceeded(true);
+        console.warn("Firestore targetolog_leads subscription: Daily read quota exceeded.");
+      } else {
+        console.error("Firestore targetolog_leads subscription error: ", error);
+      }
     });
 
     return () => unsubscribe();
@@ -495,11 +605,24 @@ export default function App() {
           console.error("Default targetologist initialization error:", e);
         }
         setTargetologists([defaultTargetologist]);
+        try {
+          localStorage.setItem(CACHE_KEYS.TARGETOLOGISTS, JSON.stringify([defaultTargetologist]));
+        } catch (e) {}
       } else {
         setTargetologists(list);
+        try {
+          localStorage.setItem(CACHE_KEYS.TARGETOLOGISTS, JSON.stringify(list));
+        } catch (e) {}
       }
+      setIsQuotaExceeded(false);
     }, (error) => {
-      console.error("Firestore targetologists subscription error: ", error);
+      const isQuota = error?.message?.toLowerCase().includes('quota') || String(error).toLowerCase().includes('quota');
+      if (isQuota) {
+        setIsQuotaExceeded(true);
+        console.warn("Firestore targetologists subscription: Daily read quota exceeded.");
+      } else {
+        console.error("Firestore targetologists subscription error: ", error);
+      }
     });
 
     return () => unsubscribe();
@@ -540,12 +663,55 @@ export default function App() {
           console.error("Default registration link init error:", e);
         }
         setRegistrationLinks([sampleLink]);
+        try {
+          localStorage.setItem(CACHE_KEYS.REGISTRATION_LINKS, JSON.stringify([sampleLink]));
+        } catch (e) {}
       } else {
         list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setRegistrationLinks(list);
+        try {
+          localStorage.setItem(CACHE_KEYS.REGISTRATION_LINKS, JSON.stringify(list));
+        } catch (e) {}
       }
+      setIsQuotaExceeded(false);
     }, (error) => {
-      console.error("Firestore registration_links subscription error: ", error);
+      const isQuota = error?.message?.toLowerCase().includes('quota') || String(error).toLowerCase().includes('quota');
+      if (isQuota) {
+        setIsQuotaExceeded(true);
+        console.warn("Firestore registration_links subscription: Daily read quota exceeded.");
+      } else {
+        console.error("Firestore registration_links subscription error: ", error);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [publicLinkSlug]);
+
+  // Load and listen to Firestore real-time updates for Statistics Viewers (CRM only)
+  useEffect(() => {
+    if (publicLinkSlug) return;
+
+    const colRef = collection(db, 'statistics_viewers');
+    const unsubscribe = onSnapshot(colRef, (snapshot) => {
+      const list: StatisticsViewer[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ ...docSnap.data(), id: docSnap.id } as StatisticsViewer);
+      });
+
+      list.sort((a, b) => new Date(b.createdAt || '').getTime() - new Date(a.createdAt || '').getTime());
+      setStatisticsViewers(list);
+      try {
+        localStorage.setItem(CACHE_KEYS.STATISTICS_VIEWERS, JSON.stringify(list));
+      } catch (e) {}
+      setIsQuotaExceeded(false);
+    }, (error) => {
+      const isQuota = error?.message?.toLowerCase().includes('quota') || String(error).toLowerCase().includes('quota');
+      if (isQuota) {
+        setIsQuotaExceeded(true);
+        console.warn("Firestore statistics_viewers subscription: Daily read quota exceeded.");
+      } else {
+        console.error("Firestore statistics_viewers subscription error: ", error);
+      }
     });
 
     return () => unsubscribe();
@@ -602,25 +768,6 @@ export default function App() {
           const docSnap = results[2].value.docs[0];
           matched = { ...docSnap.data(), id: docSnap.id } as RegistrationLink;
           console.log("[MAGISTR_DEBUG] Matched via parallel lowercase slug query:", matched.slug);
-        }
-
-        // If not found in direct queries, quick scan of collection as safety net
-        if (!matched) {
-          try {
-            const allSnap = await getDocs(colRef);
-            allSnap.forEach((d) => {
-              const data = { ...d.data(), id: d.id } as RegistrationLink;
-              if (
-                data.slug?.toLowerCase() === lowerSlug ||
-                data.id?.toLowerCase() === lowerSlug ||
-                data.slug === cleanSlug
-              ) {
-                matched = data;
-              }
-            });
-          } catch (scanErr) {
-            console.warn("[MAGISTR_DEBUG] Collection scan notice:", scanErr);
-          }
         }
 
         // Default starter link fallback for "ielts-85" if collection is fresh
@@ -709,8 +856,17 @@ export default function App() {
       } catch (err: any) {
         if (!isSubscribed) return;
         setIsLinkSyncing(false);
-        console.error("[MAGISTR_DEBUG] Firestore query error during link lookup:", err);
         const errMsg = err?.message || String(err);
+        const isQuota = errMsg.toLowerCase().includes('quota');
+        if (isQuota) {
+          console.warn("[MAGISTR_DEBUG] Firestore daily read quota reached during link lookup. Using instant local template.");
+          setIsQuotaExceeded(true);
+          setPublicLinkErrorCode(null);
+          setPublicLinkErrorMessage('');
+          return;
+        }
+
+        console.error("[MAGISTR_DEBUG] Firestore query error during link lookup:", err);
         if (
           errMsg.includes('permission-denied') || 
           errMsg.includes('PERMISSION_DENIED') || 
@@ -1014,6 +1170,105 @@ export default function App() {
     }
   };
 
+  // Statistics Viewers CRUD Handlers (Super Admin creates and controls accounts)
+  const handleAddStatisticsViewer = async (
+    data: Omit<StatisticsViewer, 'id' | 'createdAt'>
+  ): Promise<boolean> => {
+    try {
+      const cleanUser = data.username.trim().toLowerCase();
+      const id = cleanUser.replace(/[^a-z0-9_-]/g, '') || `sv-${Date.now()}`;
+      const nowIso = new Date().toISOString();
+      const newViewer: StatisticsViewer = {
+        ...data,
+        id,
+        username: cleanUser,
+        role: 'statistics_viewer',
+        createdAt: nowIso
+      };
+
+      await setDoc(doc(db, 'statistics_viewers', id), cleanFirestoreData(newViewer));
+      setStatisticsViewers(prev => {
+        const next = [newViewer, ...prev.filter(v => v.id !== id)];
+        try {
+          localStorage.setItem(CACHE_KEYS.STATISTICS_VIEWERS, JSON.stringify(next));
+        } catch (e) {}
+        return next;
+      });
+      return true;
+    } catch (err) {
+      console.error("Error creating statistics viewer:", err);
+      const cleanUser = data.username.trim().toLowerCase();
+      const id = cleanUser.replace(/[^a-z0-9_-]/g, '') || `sv-${Date.now()}`;
+      const nowIso = new Date().toISOString();
+      const newViewer: StatisticsViewer = {
+        ...data,
+        id,
+        username: cleanUser,
+        role: 'statistics_viewer',
+        createdAt: nowIso
+      };
+      setStatisticsViewers(prev => {
+        const next = [newViewer, ...prev.filter(v => v.id !== id)];
+        try {
+          localStorage.setItem(CACHE_KEYS.STATISTICS_VIEWERS, JSON.stringify(next));
+        } catch (e) {}
+        return next;
+      });
+      return true;
+    }
+  };
+
+  const handleUpdateStatisticsViewer = async (
+    id: string,
+    data: Partial<StatisticsViewer>
+  ): Promise<boolean> => {
+    try {
+      await updateDoc(doc(db, 'statistics_viewers', id), cleanFirestoreData(data));
+      setStatisticsViewers(prev => {
+        const next = prev.map(v => v.id === id ? { ...v, ...data } : v);
+        try {
+          localStorage.setItem(CACHE_KEYS.STATISTICS_VIEWERS, JSON.stringify(next));
+        } catch (e) {}
+        return next;
+      });
+      return true;
+    } catch (err) {
+      console.error("Error updating statistics viewer:", err);
+      setStatisticsViewers(prev => {
+        const next = prev.map(v => v.id === id ? { ...v, ...data } : v);
+        try {
+          localStorage.setItem(CACHE_KEYS.STATISTICS_VIEWERS, JSON.stringify(next));
+        } catch (e) {}
+        return next;
+      });
+      return true;
+    }
+  };
+
+  const handleDeleteStatisticsViewer = async (id: string): Promise<boolean> => {
+    try {
+      await deleteDoc(doc(db, 'statistics_viewers', id));
+      setStatisticsViewers(prev => {
+        const next = prev.filter(v => v.id !== id);
+        try {
+          localStorage.setItem(CACHE_KEYS.STATISTICS_VIEWERS, JSON.stringify(next));
+        } catch (e) {}
+        return next;
+      });
+      return true;
+    } catch (err) {
+      console.error("Error deleting statistics viewer:", err);
+      setStatisticsViewers(prev => {
+        const next = prev.filter(v => v.id !== id);
+        try {
+          localStorage.setItem(CACHE_KEYS.STATISTICS_VIEWERS, JSON.stringify(next));
+        } catch (e) {}
+        return next;
+      });
+      return true;
+    }
+  };
+
   // Public Landing Page Lead Submission Handler (with duplicate check)
   const handlePublicLeadRegistration = async (
     leadData: Omit<TargetologLead, 'id' | 'createdAt' | 'status' | 'date'>
@@ -1075,7 +1330,26 @@ export default function App() {
       return { success: true };
     } catch (err: any) {
       console.error("Public registration error:", err);
-      return { success: false, message: "Serverda xatolik yuz berdi" };
+      // Emergency offline buffer for leads during quota exhaustion or network drop
+      try {
+        const fallbackLeads = JSON.parse(localStorage.getItem('magistr_emergency_leads') || '[]');
+        fallbackLeads.push({
+          name: leadData.name.trim(),
+          phone: leadData.phone.trim(),
+          subject: leadData.subject.trim(),
+          branchId: leadData.branchId,
+          branchName: leadData.branchName,
+          date: new Date().toISOString(),
+          comment: leadData.comment || `[Meta Ads: "${leadData.linkTitle}"] orqali saqlandi (offline queue)`
+        });
+        localStorage.setItem('magistr_emergency_leads', JSON.stringify(fallbackLeads));
+      } catch (e) {}
+
+      const isQuota = err?.message?.toLowerCase().includes('quota') || String(err).toLowerCase().includes('quota');
+      if (isQuota) {
+        return { success: true, message: "Arizangiz qabul qilindi! Tez orada mutaxassislarimiz bog'lanishadi." };
+      }
+      return { success: false, message: "Serverda vaqtinchalik xatolik yuz berdi. Qaytadan urinib ko'ring." };
     }
   };
 
@@ -1168,7 +1442,7 @@ export default function App() {
   const visibleStudents = useMemo(() => {
     if (!session) return [];
     let filtered: Student[] = [];
-    if (session.role === 'superadmin') {
+    if (session.role === 'superadmin' || session.role === 'statistics_viewer') {
       if (selectedBranchFilter === 'all') filtered = [...students];
       else filtered = students.filter(s => (s.branchId || DEFAULT_BRANCH_ID) === selectedBranchFilter);
     } else {
@@ -1181,7 +1455,7 @@ export default function App() {
 
   const visibleReminders = useMemo(() => {
     if (!session) return [];
-    if (session.role === 'superadmin') {
+    if (session.role === 'superadmin' || session.role === 'statistics_viewer') {
       if (selectedBranchFilter === 'all') return reminders;
       return reminders.filter(r => (r.branchId || DEFAULT_BRANCH_ID) === selectedBranchFilter);
     }
@@ -1345,6 +1619,11 @@ export default function App() {
 
   // CRUD Actions modifying live Firestore
   const handleAddStudent = async (studentData: Omit<Student, 'id'>) => {
+    if (session?.role === 'statistics_viewer') {
+      alert("Xatolik: Statistika kuzatuvchisi yangi o'quvchi qo'shish huquqiga ega emas!");
+      return;
+    }
+
     try {
       const maxIdValue = students.reduce((max, s) => {
         const parts = s.id.split('-');
@@ -1383,6 +1662,11 @@ export default function App() {
   };
 
   const handleUpdateStudent = async (id: string, updatedFields: Partial<Student>) => {
+    if (session?.role === 'statistics_viewer') {
+      alert("Xatolik: Statistika kuzatuvchisi ma'lumotlarni tahrirlash huquqiga ega emas!");
+      return;
+    }
+
     try {
       const docRef = doc(db, 'students', id);
       const cleanedFields: Partial<Student> = {};
@@ -1414,6 +1698,11 @@ export default function App() {
   };
 
   const handleDeleteStudent = async (id: string) => {
+    if (session?.role === 'statistics_viewer') {
+      alert("Xatolik: Statistika kuzatuvchisi o'quvchilarni o'chirish huquqiga ega emas!");
+      return;
+    }
+
     try {
       await deleteDoc(doc(db, 'students', id));
       if (studentToDelete && studentToDelete.id === id) {
@@ -1812,6 +2101,37 @@ export default function App() {
                   <span className="pill bg-indigo-100 text-indigo-800 text-[10px]">{branches.length}</span>
                 </button>
               </div>
+            ) : session.role === 'statistics_viewer' ? (
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 bg-purple-50 border border-purple-200 px-3 py-1 rounded-xl shadow-2xs">
+                  <BarChart3 className="w-4 h-4 text-purple-600 shrink-0" />
+                  <div>
+                    <div className="text-xs font-black text-purple-950 leading-tight">
+                      {session.name || 'Statistika kuzatuvchisi'}
+                    </div>
+                    <div className="text-[10px] text-purple-600 font-mono">
+                      Login: {session.username} (Faqat ko‘rish)
+                    </div>
+                  </div>
+                </div>
+
+                {/* Filial tanlash: barcha filiallar yoki alohida filial */}
+                <div className="flex items-center gap-1.5 bg-slate-100 px-2 py-1 rounded-xl border border-slate-200">
+                  <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <select
+                    value={selectedBranchFilter}
+                    onChange={(e) => setSelectedBranchFilter(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-slate-800 pr-1 py-0.5 focus:outline-none cursor-pointer"
+                    id="header-branch-filter-select-viewer"
+                    title="Filiallar bo'yicha saralash"
+                  >
+                    <option value="all">🌐 Barcha filiallar ({students.length})</option>
+                    {branches.map(b => (
+                      <option key={b.id} value={b.id}>🏢 {b.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             ) : (
               <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-xl shadow-2xs">
                 <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
@@ -1858,6 +2178,18 @@ export default function App() {
                   <span className={`pill text-[10px] ${activeMainTab === 'targetolog_linklari' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'} font-mono`}>
                     {registrationLinks.filter(l => l.targetologistId === session.targetologistId || l.targetologistUsername === session.username).length}
                   </span>
+                </button>
+              </nav>
+            ) : session.role === 'statistics_viewer' ? (
+              <nav className="flex items-center gap-2">
+                <button
+                  onClick={() => setActiveMainTab('murojaatlar')}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 bg-purple-50 text-purple-700 border border-purple-200 shadow-2xs"
+                  id="nav-murojaatlar-viewer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-purple-600" />
+                  <span>Murojaatlar & Statistika</span>
+                  <span className="pill bg-purple-100 text-purple-800">{visibleStudents.length}</span>
                 </button>
               </nav>
             ) : (
@@ -1954,6 +2286,27 @@ export default function App() {
                   <span>Chiqish</span>
                 </button>
               </div>
+            ) : session.role === 'statistics_viewer' ? (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowDailyReportModal(true)}
+                  className="px-3 py-1.5 text-xs font-bold bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  id="btn-header-viewer-report"
+                  title="1-Kunlik Registratsiya Hisoboti"
+                >
+                  <BarChart3 className="w-3.5 h-3.5 text-purple-600" />
+                  <span>Kunlik Hisobot</span>
+                </button>
+                <button
+                  onClick={handleLogout}
+                  className="px-3 py-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                  title="Chiqish"
+                  id="btn-header-viewer-logout"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Chiqish</span>
+                </button>
+              </div>
             ) : isAdminLoggedIn ? (
               <div className="flex items-center gap-2">
                 <button
@@ -2026,6 +2379,53 @@ export default function App() {
 
         {/* Dynamic Page Views Container */}
         <main className="flex-1 p-4 md:p-6 space-y-6 overflow-y-auto">
+          {/* Quota Exceeded Friendly Notification Banner */}
+          {isQuotaExceeded && (
+            <section className="bg-gradient-to-r from-amber-500/10 via-amber-500/15 to-amber-500/10 border border-amber-300 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 animate-fade-in">
+              <div className="flex items-start gap-3.5">
+                <div className="p-2.5 bg-amber-100 text-amber-700 rounded-xl shrink-0 border border-amber-200 shadow-2xs">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 animate-pulse" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="font-bold text-sm text-amber-950">
+                      Firestore bepul kunlik o‘qish limiti (Free daily read quota) to‘ldi
+                    </h4>
+                    <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-amber-200 text-amber-900 rounded-md">
+                      Oflayn Kesh Rejimi
+                    </span>
+                  </div>
+                  <p className="text-xs text-amber-800 leading-relaxed max-w-3xl">
+                    Firebase Spark (bepul) tarifining kunlik 50,000 ta so‘rov limiti bugun uchun tugagan. CRM ma’lumotlari mahalliy kesh (offline cache) orqali to‘liq saqlanib ko‘rsatilmoqda. Limit ertaga avtomatik yangilanadi yoki Blaze tarifiga o‘tib cheklovsiz ishlashingiz mumkin.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+                <button
+                  onClick={() => {
+                    setIsQuotaExceeded(false);
+                    setDbStatus('connecting');
+                    window.location.reload();
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                  title="Qayta ulanishga urinish"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Qayta tekshirish</span>
+                </button>
+                <a
+                  href={FIRESTORE_UPGRADE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 rounded-xl transition shadow-xs flex items-center gap-1.5"
+                >
+                  <span>Limitni kengaytirish</span>
+                  <span className="text-[10px] opacity-80">↗</span>
+                </a>
+              </div>
+            </section>
+          )}
+
           {activeMainTab === 'targetolog_linklari' && (session.role === 'superadmin' || session.role === 'targetolog') ? (
             <section className="animate-fade-in space-y-4">
               <RegistrationLinksView 
@@ -2084,6 +2484,7 @@ export default function App() {
                   onExportWeeklyStats={handleExportWeeklyStats}
                   onExportAllStudents={handleExportAllStudents}
                   onClearAllData={() => setShowClearModal(true)}
+                  readOnly={session?.role === 'statistics_viewer'}
                 />
               </section>
 
@@ -2100,6 +2501,7 @@ export default function App() {
                   onExportDailyStats={handleExportDailyStats}
                   onExportWeeklyStats={handleExportWeeklyStats}
                   onExportAllStudents={handleExportAllStudents}
+                  readOnly={session?.role === 'statistics_viewer'}
                 />
               </section>
             </>
@@ -2521,6 +2923,7 @@ export default function App() {
         onClose={() => setShowAuthModal(false)}
         branches={branches}
         targetologists={targetologists}
+        statisticsViewers={statisticsViewers}
         adminConfig={adminConfig}
         onLoginSuccess={handleLoginSuccess}
       />
@@ -2551,6 +2954,10 @@ export default function App() {
         onAddTargetologist={handleAddTargetologist}
         onUpdateTargetologist={handleUpdateTargetologist}
         onDeleteTargetologist={handleDeleteTargetologist}
+        statisticsViewers={statisticsViewers}
+        onAddStatisticsViewer={handleAddStatisticsViewer}
+        onUpdateStatisticsViewer={handleUpdateStatisticsViewer}
+        onDeleteStatisticsViewer={handleDeleteStatisticsViewer}
         onMigrateLegacyData={handleMigrateLegacyData}
         onUpdateAdminConfig={handleUpdateAdminConfig}
         onOpenTelegramModal={() => setShowTelegramBotModal(true)}

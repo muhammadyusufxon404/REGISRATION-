@@ -243,6 +243,13 @@ export default function DailyReportModal({
 
                 <div className="flex items-center justify-between p-2 rounded-lg bg-white border border-slate-200">
                   <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-purple-600" /> MyFriend
+                  </span>
+                  <span className="font-mono font-bold text-slate-900">{sourceCounts.myFriend} ta</span>
+                </div>
+
+                <div className="flex items-center justify-between p-2 rounded-lg bg-white border border-slate-200">
+                  <span className="font-semibold text-slate-700 flex items-center gap-1.5">
                     <Award className="w-3.5 h-3.5 text-teal-600" /> O‘qituvchini eshitib kelgan
                   </span>
                   <span className="font-mono font-bold text-slate-900">{sourceCounts.oqituvchi} ta</span>

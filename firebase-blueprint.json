@@ -388,6 +388,46 @@
         }
       },
       "required": ["id", "slug", "title", "course", "branchId", "branchName", "targetologistId", "targetologistName", "createdAt", "isActive"]
+    },
+    "StatisticsViewer": {
+      "title": "StatisticsViewer",
+      "description": "Statistics viewer user account for read-only access to CRM statistics and students across all branches",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the statistics viewer"
+        },
+        "name": {
+          "type": "string",
+          "description": "Full name of the statistics viewer (F.I.Sh)"
+        },
+        "username": {
+          "type": "string",
+          "description": "Login username"
+        },
+        "password": {
+          "type": "string",
+          "description": "Login password"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role, fixed to statistics_viewer"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Account active status"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Account creation date"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Contact phone number"
+        }
+      },
+      "required": ["id", "name", "username", "password", "isActive", "createdAt"]
     }
   },
   "firestore": {
@@ -422,6 +462,10 @@
     "registration_links/{linkId}": {
       "schema": "RegistrationLink",
       "description": "Registration links for target campaigns"
+    },
+    "statistics_viewers/{viewerId}": {
+      "schema": "StatisticsViewer",
+      "description": "Statistics viewer user accounts with read-only access"
     }
   }
 }

@@ -50,6 +50,7 @@ export interface DailyStatsResult {
     telegram: number;
     instagram: number;
     dosti: number;
+    myFriend: number;
     oqituvchi: number;
     magistrOzi: number;
     boshqa: number;
@@ -101,18 +102,22 @@ export function getDailyRegistrationStats(students: Student[], targetDateYMD?: s
   let telegramCount = 0;
   let instagramCount = 0;
   let dostiCount = 0;
+  let myFriendCount = 0;
   let oqituvchiCount = 0;
   let magistrOziCount = 0;
   let boshqaCount = 0;
 
   dailyStudents.forEach(s => {
     const src = (s.source || '').trim();
+    const srcLower = src.toLowerCase();
     if (src === 'Telegram') {
       telegramCount++;
     } else if (src === 'Instagram') {
       instagramCount++;
     } else if (src.includes('Do‘sti') || src.includes("Do'sti")) {
       dostiCount++;
+    } else if (src === 'MyFriend' || srcLower === 'myfriend' || srcLower === 'my friend') {
+      myFriendCount++;
     } else if (src.includes('O‘qituvchi') || src.includes("O'qituvchi")) {
       oqituvchiCount++;
     } else if (src.includes('Magistr') || src.includes('o‘zi bilardi') || src.includes("o'zi bilardi")) {
@@ -139,6 +144,7 @@ export function getDailyRegistrationStats(students: Student[], targetDateYMD?: s
       telegram: telegramCount,
       instagram: instagramCount,
       dosti: dostiCount,
+      myFriend: myFriendCount,
       oqituvchi: oqituvchiCount,
       magistrOzi: magistrOziCount,
       boshqa: boshqaCount
@@ -183,6 +189,7 @@ export function exportDailyStatsToExcel(students: Student[], targetDate?: string
     [`Telegram — ${sourceCounts.telegram} ta`],
     [`Instagram — ${sourceCounts.instagram} ta`],
     [`Do‘sti tavsiya qilgan — ${sourceCounts.dosti} ta`],
+    [`MyFriend — ${sourceCounts.myFriend} ta`],
     [`O‘qituvchini eshitib kelgan — ${sourceCounts.oqituvchi} ta`],
     [`Magistrni o‘zi bilardi — ${sourceCounts.magistrOzi} ta`],
     [`Boshqa — ${sourceCounts.boshqa} ta`],
