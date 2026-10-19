@@ -27,11 +27,19 @@ service cloud.firestore {
         && data.name is string && data.name.size() > 0 && data.name.size() <= 200;
     }
 
+    function isTargetStatusChangeAllowed(existing, incoming) {
+      // If this student is an unapproved target lead ('pending_admin'), changing status is forbidden
+      return !(existing.keys().hasAny(['targetLeadId']) 
+        && existing.targetStatusState == 'pending_admin' 
+        && incoming.keys().hasAny(['status'])
+        && incoming.status != existing.status);
+    }
+
     // Primary students collection rules
     match /students/{studentId} {
       allow get, list: if true;
       allow create: if isValidId(studentId) && isValidStudent(incoming());
-      allow update: if isValidId(studentId) && isValidStudent(incoming());
+      allow update: if isValidId(studentId) && isValidStudent(incoming()) && isTargetStatusChangeAllowed(resource.data, incoming());
       allow delete: if isValidId(studentId);
     }
 

@@ -579,6 +579,44 @@ export default function App() {
     return () => unsubscribe();
   }, [publicLinkSlug]);
 
+  // Automatic sync: Mavjud bo'lgan target lidlarini avtomatik Murojaatlar bazasiga biriktirish (dublikatsiz)
+  useEffect(() => {
+    if (loading || targetologLeads.length === 0) return;
+    const missingLeads = targetologLeads.filter(
+      lead => !students.some(s => s.id === lead.id || s.targetLeadId === lead.id)
+    );
+    if (missingLeads.length > 0) {
+      const batch = writeBatch(db);
+      missingLeads.forEach(lead => {
+        const isApproved = lead.status === 'O‘qishga qoldi' || lead.adminConfirmed;
+        const studentDoc: Record<string, any> = {
+          id: lead.id,
+          targetLeadId: lead.id,
+          name: lead.name || '',
+          age: 16,
+          phone: lead.phone || '',
+          phone2: lead.phone || '',
+          subject: lead.subject || '',
+          teacher: '',
+          group: '',
+          regDate: lead.date || lead.createdAt?.split('T')[0] || new Date().toISOString().split('T')[0],
+          registeredAt: lead.createdAt || new Date().toISOString(),
+          source: 'Instagram',
+          status: '🟡 Yangi murojaat',
+          targetStatusState: isApproved ? 'ready_for_status' : 'pending_admin',
+          adminConfirmed: !!isApproved,
+          branchId: lead.branchId || DEFAULT_BRANCH_ID,
+          branchName: lead.branchName || DEFAULT_BRANCH_NAME,
+          targetologistId: lead.targetologistId || '',
+          targetologistName: lead.targetologistName || '',
+          comment: lead.comment ? `[Targetolog: ${lead.targetologistName}]: ${lead.comment}` : `[Targetolog: ${lead.targetologistName || 'Targetolog'}]`
+        };
+        batch.set(doc(db, 'students', lead.id), cleanFirestoreData(studentDoc));
+      });
+      batch.commit().catch(e => console.warn("Auto-sync existing target leads error:", e));
+    }
+  }, [targetologLeads, students, loading]);
+
   // Load and listen to Firestore real-time updates for Targetologists (CRM only)
   useEffect(() => {
     if (publicLinkSlug) return;
@@ -920,6 +958,7 @@ export default function App() {
       const bObj = branches.find(b => b.id === branchId);
       const branchName = data.branchName || bObj?.name || branchId;
 
+      // 1. Targetolog lid yozuvi (Target bo'limi uchun)
       const newLead: Record<string, any> = {
         id: leadId,
         name: data.name.trim(),
@@ -930,6 +969,9 @@ export default function App() {
         createdAt: nowIso,
         date: todayYMD,
         status: 'Yangi',
+        targetStatusState: 'pending_admin',
+        adminConfirmed: false,
+        source: 'Instagram',
         targetologistId: data.targetologistId,
         targetologistName: data.targetologistName,
         targetologistUsername: data.targetologistUsername || ''
@@ -938,7 +980,35 @@ export default function App() {
         newLead.comment = data.comment.trim();
       }
 
-      await setDoc(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(newLead));
+      // 2. CRM Murojaatlar yozuvi (Bitta lid, bitta noyob ID, avtomatik sinxron)
+      const newStudent: Record<string, any> = {
+        id: leadId,
+        targetLeadId: leadId,
+        name: data.name.trim(),
+        age: 16,
+        phone: data.phone.trim(),
+        phone2: data.phone.trim(),
+        subject: data.subject.trim(),
+        teacher: '',
+        group: '',
+        regDate: todayYMD,
+        registeredAt: nowIso,
+        source: 'Instagram',
+        status: '🟡 Yangi murojaat',
+        targetStatusState: 'pending_admin', // Admin tasdiqlashini kutmoqda (status bloklangan)
+        adminConfirmed: false,
+        branchId,
+        branchName,
+        targetologistId: data.targetologistId,
+        targetologistName: data.targetologistName,
+        comment: data.comment ? `[Targetolog: ${data.targetologistName}]: ${data.comment.trim()}` : `[Targetolog: ${data.targetologistName}]`
+      };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(newLead));
+      batch.set(doc(db, 'students', leadId), cleanFirestoreData(newStudent));
+      await batch.commit();
+
       return true;
     } catch (err) {
       console.error("Error adding targetolog lead:", err);
@@ -954,6 +1024,26 @@ export default function App() {
     try {
       const cleanedFields = cleanFirestoreData(fields);
       await updateDoc(doc(db, 'targetolog_leads', id), cleanedFields);
+
+      // If name, phone, subject, or branch changed, sync to student doc too
+      const linkedStudent = students.find(s => s.id === id || s.targetLeadId === id);
+      if (linkedStudent) {
+        const studentSync: Partial<Student> = {};
+        if (fields.name) studentSync.name = fields.name;
+        if (fields.phone) {
+          studentSync.phone = fields.phone;
+          studentSync.phone2 = fields.phone;
+        }
+        if (fields.subject) studentSync.subject = fields.subject;
+        if (fields.branchId) {
+          studentSync.branchId = fields.branchId;
+          studentSync.branchName = fields.branchName;
+        }
+        if (Object.keys(studentSync).length > 0) {
+          await updateDoc(doc(db, 'students', linkedStudent.id), cleanFirestoreData(studentSync));
+        }
+      }
+
       return true;
     } catch (err) {
       console.error("Error updating targetolog lead:", err);
@@ -964,7 +1054,16 @@ export default function App() {
 
   const handleDeleteTargetologLead = async (id: string): Promise<boolean> => {
     try {
-      await deleteDoc(doc(db, 'targetolog_leads', id));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'targetolog_leads', id));
+
+      // Also clean corresponding linked student in Murojaatlar
+      const linkedStudent = students.find(s => s.id === id || s.targetLeadId === id);
+      if (linkedStudent) {
+        batch.delete(doc(db, 'students', linkedStudent.id));
+      }
+      await batch.commit();
+
       return true;
     } catch (err) {
       console.error("Error deleting targetolog lead:", err);
@@ -986,6 +1085,16 @@ export default function App() {
         updateData.adminComment = adminComment.trim();
       }
       await updateDoc(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(updateData));
+
+      // If call comment provided, also sync to student's callComment
+      const linkedStudent = students.find(s => s.id === leadId || s.targetLeadId === leadId);
+      if (linkedStudent && adminComment && adminComment.trim()) {
+        await updateDoc(doc(db, 'students', linkedStudent.id), {
+          callComment: adminComment.trim(),
+          callStatus: status === 'Ko‘tarmadi' ? '🔴 Ko‘tarmadi' : status === 'Rad etdi' ? '🔴 Ko‘tarmadi' : '🟡 Ochiq chiqdi'
+        });
+      }
+
       return true;
     } catch (err) {
       console.error("Error updating targetolog lead status:", err);
@@ -994,54 +1103,35 @@ export default function App() {
     }
   };
 
+  // 3-BOSQICH: Admin Target bo'limida «O'qishga qoldi» tugmasini bosdi
+  // Yangi murojaat yaratilmaydi! Faqat mavjud lidning status belgilash ruxsati ochiladi ('ready_for_status')
   const handleConvertTargetologLeadToStudent = async (
     lead: TargetologLead, 
     branchId: string, 
     adminComment?: string
   ): Promise<boolean> => {
-    try {
-      const maxIdValue = students.reduce((max, s) => {
-        const parts = s.id.split('-');
-        const num = parts[1] ? parseInt(parts[1], 10) : 1000;
-        return num > max ? num : max;
-      }, 1000);
+    // Faqat vakolatli admin tasdiqlay oladi
+    if (session?.role !== 'superadmin' && session?.role !== 'branch') {
+      alert("Xatolik: Faqat admin «O‘qishga qoldi» tasdiqlashini amalga oshira oladi!");
+      return false;
+    }
 
-      const generatedId = `STD-${maxIdValue + 1}`;
-      // CRITICAL: Keep the lead's chosen branchId and branchName in conversion
+    try {
       const targetBranchId = lead.branchId || branchId || DEFAULT_BRANCH_ID;
       const branchInfo = getActiveBranchInfo(targetBranchId);
       const nowIso = new Date().toISOString();
-      const todayYMD = nowIso.split('T')[0];
 
-      // 1. Create student in main students collection
-      const freshStudent: Record<string, any> = {
-        id: generatedId,
-        name: lead.name || '',
-        age: 16,
-        phone: lead.phone || '',
-        phone2: lead.phone || '',
-        subject: lead.subject || '',
-        teacher: '',
-        group: '',
-        regDate: todayYMD,
-        registeredAt: nowIso,
-        source: 'Instagram / Targetolog',
-        callStatus: '🟢 Keladi',
-        callComment: adminComment && adminComment.trim() ? adminComment.trim() : "Targetolog lidi orqali o'qishga qoldi",
-        status: '🟢 O‘qishga qoldi',
-        comment: lead.comment ? `[Targetolog: ${lead.targetologistName}]: ${lead.comment}` : `[Targetolog: ${lead.targetologistName}]`,
-        branchId: branchInfo.id,
-        branchName: branchInfo.name,
-        targetologistId: lead.targetologistId,
-        targetologistName: lead.targetologistName
-      };
+      const batch = writeBatch(db);
 
-      await setDoc(doc(db, 'students', generatedId), cleanFirestoreData(freshStudent));
-
-      // 2. Update status in targetolog_leads collection (without passing undefined)
+      // 1. Targetolog lidi holatini yangilash
+      const leadRef = doc(db, 'targetolog_leads', lead.id);
       const leadUpdatePayload: Record<string, any> = {
         status: 'O‘qishga qoldi',
-        convertedStudentId: generatedId,
+        targetStatusState: 'ready_for_status',
+        adminConfirmed: true,
+        adminConfirmedAt: nowIso,
+        adminConfirmedBy: session.username,
+        convertedStudentId: lead.id,
         convertedAt: nowIso,
         branchId: branchInfo.id,
         branchName: branchInfo.name
@@ -1049,12 +1139,62 @@ export default function App() {
       if (adminComment && adminComment.trim()) {
         leadUpdatePayload.adminComment = adminComment.trim();
       }
+      batch.update(leadRef, cleanFirestoreData(leadUpdatePayload));
 
-      await updateDoc(doc(db, 'targetolog_leads', lead.id), cleanFirestoreData(leadUpdatePayload));
+      // 2. Murojaatlar bo'limidagi mavjud bog'langan student yozuvini yangilash (Status ruxsatini ochish)
+      const linkedStudent = students.find(s => s.id === lead.id || s.targetLeadId === lead.id);
+      const studentDocId = linkedStudent ? linkedStudent.id : lead.id;
+      const studentRef = doc(db, 'students', studentDocId);
 
+      if (linkedStudent) {
+        // Dublikat yaratilmaydi: faqat mavjud lidning status belgilash ruxsati ochiladi
+        const studentUpdatePayload: Record<string, any> = {
+          targetStatusState: 'ready_for_status',
+          adminConfirmed: true,
+          adminConfirmedAt: nowIso,
+          adminConfirmedBy: session.username,
+          source: 'Instagram'
+        };
+        if (adminComment && adminComment.trim()) {
+          studentUpdatePayload.callComment = adminComment.trim();
+          studentUpdatePayload.callStatus = '🟢 Keladi';
+        }
+        batch.update(studentRef, cleanFirestoreData(studentUpdatePayload));
+      } else {
+        // Eski lidlar uchun bitta student yaratiladi (bitta lid ikki marta yaratilmaydi)
+        const freshStudent: Record<string, any> = {
+          id: lead.id,
+          targetLeadId: lead.id,
+          name: lead.name || '',
+          age: 16,
+          phone: lead.phone || '',
+          phone2: lead.phone || '',
+          subject: lead.subject || '',
+          teacher: '',
+          group: '',
+          regDate: lead.date || nowIso.split('T')[0],
+          registeredAt: lead.createdAt || nowIso,
+          source: 'Instagram',
+          status: '🟡 Yangi murojaat',
+          targetStatusState: 'ready_for_status',
+          adminConfirmed: true,
+          adminConfirmedAt: nowIso,
+          adminConfirmedBy: session.username,
+          callStatus: '🟢 Keladi',
+          callComment: adminComment && adminComment.trim() ? adminComment.trim() : "Targetolog lidi orqali admin tasdiqladi",
+          comment: lead.comment ? `[Targetolog: ${lead.targetologistName}]: ${lead.comment}` : `[Targetolog: ${lead.targetologistName}]`,
+          branchId: branchInfo.id,
+          branchName: branchInfo.name,
+          targetologistId: lead.targetologistId,
+          targetologistName: lead.targetologistName
+        };
+        batch.set(studentRef, cleanFirestoreData(freshStudent));
+      }
+
+      await batch.commit();
       return true;
     } catch (err) {
-      console.error("Error converting targetolog lead to student:", err);
+      console.error("Error confirming targetolog lead to student:", err);
       handleFirestoreError(err, OperationType.WRITE, 'targetolog_leads_convert');
       return false;
     }
@@ -1302,17 +1442,46 @@ export default function App() {
         createdAt: nowIso,
         date: todayYMD,
         status: 'Yangi',
-        source: 'Target reklama',
+        targetStatusState: 'pending_admin',
+        adminConfirmed: false,
+        source: 'Instagram',
         linkId: leadData.linkId || '',
         linkSlug: leadData.linkSlug || '',
         linkTitle: leadData.linkTitle || '',
         targetologistId: leadData.targetologistId,
         targetologistName: leadData.targetologistName,
         targetologistUsername: leadData.targetologistUsername || '',
-        comment: leadData.comment || `[Meta Ads: "${leadData.linkTitle}"] orqali ro'yxatdan o'tdi`
+        comment: leadData.comment || `[Meta Ads: "${leadData.linkTitle || 'Instagram'}"] orqali ro'yxatdan o'tdi`
       };
 
-      await setDoc(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(newLead));
+      // CRM Murojaatlar yozuvi (bitta lid, bitta ID, INSTAGRAM belgisi, status bloklangan)
+      const newStudent: Record<string, any> = {
+        id: leadId,
+        targetLeadId: leadId,
+        name: leadData.name.trim(),
+        age: 16,
+        phone: leadData.phone.trim(),
+        phone2: leadData.phone.trim(),
+        subject: leadData.subject.trim(),
+        teacher: '',
+        group: '',
+        regDate: todayYMD,
+        registeredAt: nowIso,
+        source: 'Instagram',
+        status: '🟡 Yangi murojaat',
+        targetStatusState: 'pending_admin',
+        adminConfirmed: false,
+        branchId: leadData.branchId,
+        branchName: leadData.branchName,
+        targetologistId: leadData.targetologistId,
+        targetologistName: leadData.targetologistName,
+        comment: leadData.comment || `[Meta Ads: "${leadData.linkTitle || 'Instagram'}"] orqali ro'yxatdan o'tdi`
+      };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(newLead));
+      batch.set(doc(db, 'students', leadId), cleanFirestoreData(newStudent));
+      await batch.commit();
 
       // Increment submission count on registration_links
       if (leadData.linkId) {
@@ -1667,6 +1836,19 @@ export default function App() {
       return;
     }
 
+    const existingStudent = students.find(s => s.id === id);
+
+    // Xavfsizlik: Admin Target bo'limida tasdiqlamaguncha statusni o'zgartirish qat'iyan taqiqlanadi
+    if (
+      existingStudent?.targetLeadId && 
+      existingStudent?.targetStatusState === 'pending_admin' && 
+      updatedFields.status !== undefined && 
+      updatedFields.status !== existingStudent.status
+    ) {
+      alert("Xatolik: Ushbu lid uchun admin Target bo‘limida «O‘qishga qoldi» tugmasini bosmaguncha status belgilash bloklangan!");
+      return;
+    }
+
     try {
       const docRef = doc(db, 'students', id);
       const cleanedFields: Partial<Student> = {};
@@ -1689,9 +1871,34 @@ export default function App() {
         const b = branches.find(br => br.id === updatedFields.branchId);
         if (b) cleanedFields.branchName = b.name;
       }
+      if (updatedFields.targetLeadId !== undefined) cleanedFields.targetLeadId = updatedFields.targetLeadId;
+      if (updatedFields.targetStatusState !== undefined) cleanedFields.targetStatusState = updatedFields.targetStatusState;
+      else if (existingStudent?.targetLeadId && existingStudent?.targetStatusState === 'ready_for_status' && updatedFields.status) {
+        cleanedFields.targetStatusState = 'status_assigned';
+      }
+      if (updatedFields.adminConfirmed !== undefined) cleanedFields.adminConfirmed = updatedFields.adminConfirmed;
+      if (updatedFields.adminConfirmedAt !== undefined) cleanedFields.adminConfirmedAt = updatedFields.adminConfirmedAt;
+      if (updatedFields.adminConfirmedBy !== undefined) cleanedFields.adminConfirmedBy = updatedFields.adminConfirmedBy;
       // registeredAt is deliberately not modifiable to preserve immutable audit timestamp
 
       await updateDoc(docRef, cleanedFields);
+
+      // Agar target lid bo'lsa, Target bo'limidagi yozuv bilan ham sinxronlashtirish
+      if (existingStudent?.targetLeadId) {
+        const leadRef = doc(db, 'targetolog_leads', existingStudent.targetLeadId);
+        const leadSync: Record<string, any> = {};
+        if (cleanedFields.targetStatusState) leadSync.targetStatusState = cleanedFields.targetStatusState;
+        if (cleanedFields.name) leadSync.name = cleanedFields.name;
+        if (cleanedFields.phone) leadSync.phone = cleanedFields.phone;
+        if (cleanedFields.subject) leadSync.subject = cleanedFields.subject;
+        if (cleanedFields.branchId) {
+          leadSync.branchId = cleanedFields.branchId;
+          leadSync.branchName = cleanedFields.branchName;
+        }
+        if (Object.keys(leadSync).length > 0) {
+          updateDoc(leadRef, cleanFirestoreData(leadSync)).catch(() => {});
+        }
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `students/${id}`);
     }

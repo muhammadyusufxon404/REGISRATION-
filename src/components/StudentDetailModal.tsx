@@ -4,7 +4,7 @@ import ModalOverlay from './ModalOverlay';
 import { 
   X, User, Phone, BookOpen, GraduationCap, UserCheck, Calendar, 
   Tag, MessageSquare, Trash2, Edit3, Check, PhoneCall, AlertCircle, 
-  Clock, Share2, Lock, ShieldCheck
+  Clock, Share2, Lock, ShieldCheck, Instagram
 } from 'lucide-react';
 import { getStudentRegistrationDateTime, formatKelishKuni } from '../utils/dateUtils';
 
@@ -63,8 +63,15 @@ export default function StudentDetailModal({
 
   const handleStatusChange = (newStatus: StudentStatus) => {
     if (readOnly) return;
+    if (student.targetLeadId && student.targetStatusState === 'pending_admin') {
+      alert("Xatolik: Admin Target bo‘limida «O‘qishga qoldi» tugmasini bosmaguncha status belgilash bloklangan!");
+      return;
+    }
     setFormData(prev => ({ ...prev, status: newStatus }));
-    onUpdateStudent(student.id, { status: newStatus });
+    onUpdateStudent(student.id, { 
+      status: newStatus,
+      ...(student.targetLeadId ? { targetStatusState: 'status_assigned' } : {})
+    });
   };
 
   const handleDelete = () => {
@@ -101,6 +108,11 @@ export default function StudentDetailModal({
                 <span className="meta px-2 py-0.5 rounded bg-slate-200/80 border border-slate-300 text-slate-700 font-mono">
                   {student.id}
                 </span>
+                {student.targetLeadId && (
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-gradient-to-r from-pink-500 to-rose-600 text-white flex items-center gap-1 shadow-2xs">
+                    <Instagram className="w-2.5 h-2.5" /> INSTAGRAM
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500">O'quvchi haqida batafsil ma'lumot kartochkasi</p>
             </div>
@@ -122,10 +134,23 @@ export default function StudentDetailModal({
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs">
             <div>
               <span className="meta text-slate-500 block mb-1">Hozirgi Status:</span>
-              <span className="text-sm font-extrabold text-blue-600">{student.status}</span>
+              {student.targetLeadId && student.targetStatusState === 'pending_admin' ? (
+                <div className="flex items-center gap-1.5 text-pink-700 font-black text-sm">
+                  <Instagram className="w-4 h-4 text-pink-600" />
+                  <span>INSTAGRAM</span>
+                  <span className="text-xs font-semibold text-slate-500">(Admin tasdiqlashi kutilmoqda)</span>
+                </div>
+              ) : (
+                <span className="text-sm font-extrabold text-blue-600">{student.status}</span>
+              )}
             </div>
 
-            {!readOnly ? (
+            {student.targetLeadId && student.targetStatusState === 'pending_admin' ? (
+              <div className="flex items-center gap-1.5 px-3 py-1.5 bg-pink-50 border border-pink-200 text-pink-800 rounded-lg text-xs font-bold shadow-2xs">
+                <Lock className="w-3.5 h-3.5 text-pink-600 shrink-0" />
+                <span>Status bloklangan: Admin Target bo‘limida «O‘qishga qoldi» tugmasini bosishi kerak</span>
+              </div>
+            ) : !readOnly ? (
               <div className="flex items-center gap-2">
                 <label className="text-xs text-slate-600 font-semibold">O'zgartirish:</label>
                 <select

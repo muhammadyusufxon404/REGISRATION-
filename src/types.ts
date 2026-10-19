@@ -130,6 +130,11 @@ export interface RegistrationLink {
   expiresAt?: string;          // Optional expiration timestamp
 }
 
+export type TargetLeadStatusState = 
+  | 'pending_admin'      // Lid CRM'da ko'rinadi, status belgilash yopiq, INSTAGRAM ko'rsatiladi
+  | 'ready_for_status'   // Admin «O‘qishga qoldi»ni bosgan, status belgilashga ruxsat ochilgan
+  | 'status_assigned';   // Mas’ul xodim mavjud statuslardan birini tanlagan
+
 export interface TargetologLead {
   id: string;                  // TL-1001
   name: string;                // Ism (majburiy)
@@ -146,12 +151,18 @@ export interface TargetologLead {
   targetologistUsername?: string;
   adminCallStatus?: string;    // Qo'ng'iroq holati
   adminComment?: string;       // Admin izohi suhbatdan keyin
-  convertedStudentId?: string; // Asosiy bazaga o'tgan bo'lsa STD ID
+  convertedStudentId?: string; // Asosiy bazaga o'tgan bo'lsa STD/TL ID
   convertedAt?: string;
   linkId?: string;             // Qaysi ro'yxatdan o'tish linki orqali kelgani
   linkSlug?: string;           // Link slug
   linkTitle?: string;          // Link nomi (masalan: "IELTS 8.5 reklama")
-  source?: string;             // "Target reklama"
+  source?: string;             // "Instagram / Target"
+
+  // TARGET INTEGRATION FIELDS
+  targetStatusState?: TargetLeadStatusState;
+  adminConfirmed?: boolean;
+  adminConfirmedAt?: string;
+  adminConfirmedBy?: string;
 }
 
 export type CallStatus = 
@@ -166,7 +177,7 @@ export const CALL_STATUS_OPTIONS: CallStatus[] = [
 ];
 
 export interface Student {
-  id: string;          // ID: STD-1001
+  id: string;          // ID: STD-1001 yoki TL-172932...
   name: string;        // Ism-familya
   age: number;         // Yosh
   phone: string;       // Telefon 1
@@ -185,6 +196,13 @@ export interface Student {
   branchName?: string; // Filial nomi
   targetologistId?: string; // Agar targetolog lididan kelgan bo'lsa
   targetologistName?: string; // Targetolog ismi
+
+  // TARGET INTEGRATION FIELDS (CRM <-> Targetolog integratsiyasi)
+  targetLeadId?: string;       // Bog'langan target lidining noyob IDsi
+  targetStatusState?: TargetLeadStatusState; // 'pending_admin' | 'ready_for_status' | 'status_assigned'
+  adminConfirmed?: boolean;    // Admin «O‘qishga qoldi»ni tasdiqlaganmi
+  adminConfirmedAt?: string;   // Tasdiqlangan vaqt
+  adminConfirmedBy?: string;   // Tasdiqlagan admin
 
   // Backward-compatibility properties
   parentPhone?: string;

@@ -4,7 +4,7 @@ import {
   Plus, Trash2, Search, ArrowUpDown, ArrowDown, ArrowUp, Info, Check, X, Filter, BookOpen, User, 
   Phone, Calendar, Hash, RefreshCcw, Edit3, GraduationCap, UserCheck, Tag, 
   FileSpreadsheet, Download, Eye, Clock, Share2, Lock, PhoneCall, MessageSquare, 
-  SlidersHorizontal, CheckSquare, Square, Sparkles
+  SlidersHorizontal, CheckSquare, Square, Sparkles, Instagram
 } from 'lucide-react';
 import StudentDetailModal from './StudentDetailModal';
 import { getTodayDate, getSevenDaysAgoDate } from '../utils/excelExporter';
@@ -245,6 +245,13 @@ export default function ExcelTable({
     // Immutable fields and readOnly mode cannot be edited inline
     if (readOnly || field === 'id' || field === 'registeredAt') return;
     
+    // Target lid bo'lsa va admin hali tasdiqlamagan bo'lsa, status tahrirlash bloklangan
+    const studentObj = students.find(s => s.id === studentId);
+    if (field === 'status' && studentObj?.targetLeadId && studentObj?.targetStatusState === 'pending_admin') {
+      alert("Status bloklangan: Admin Target bo‘limida «O‘qishga qoldi» tugmasini bosmaguncha status belgilash taqiqlangan!");
+      return;
+    }
+
     setEditableCell({ studentId, field });
     setEditValue(String(currentValue || ''));
     setTimeout(() => {
@@ -432,6 +439,72 @@ export default function ExcelTable({
 
   // Helper function to render status badge with select dropdown directly
   const renderStatusBadge = (student: Student) => {
+    const isTargetLead = Boolean(student.targetLeadId);
+    const targetState = student.targetStatusState || (isTargetLead ? 'pending_admin' : undefined);
+
+    // 1- va 2-BOSQICH: Target lid, ammo admin hali «O‘qishga qoldi»ni bosmagan
+    // Status maydoni o‘rnida INSTAGRAM yozuvi turadi, status tanlash va menyu bloklangan!
+    if (isTargetLead && targetState === 'pending_admin') {
+      return (
+        <div 
+          className="relative inline-flex items-center justify-center gap-1.5 w-full py-1.5 px-3 rounded-full text-xs font-black bg-gradient-to-r from-pink-500 via-rose-500 to-purple-600 text-white shadow-xs cursor-not-allowed select-none border border-pink-400/40"
+          title="Admin Target bo‘limida «O‘qishga qoldi» tasdiqlashini kutmoqda (Status tanlash bloklangan)"
+        >
+          <Instagram className="w-3.5 h-3.5 text-white shrink-0" />
+          <span className="tracking-wider">INSTAGRAM</span>
+          <Lock className="w-3 h-3 text-pink-200 shrink-0 opacity-80" />
+        </div>
+      );
+    }
+
+    // 3-BOSQICH: Admin Target bo'limida «O‘qishga qoldi»ni bosdi ('ready_for_status')
+    // Status tanlash imkoniyati ochiladi! INSTAGRAM yozuvi status tanlanmaguncha dastlabki belgi sifatida ko'rinadi.
+    if (isTargetLead && targetState === 'ready_for_status') {
+      if (readOnly) {
+        return (
+          <div 
+            className="text-xs font-black px-3 py-1.5 rounded-full border border-pink-300 bg-pink-50 text-pink-700 text-center shadow-xs flex items-center justify-center gap-1.5"
+            title="Instagram lidi: Admin tasdiqlagan"
+          >
+            <Instagram className="w-3.5 h-3.5 text-pink-600 shrink-0" />
+            <span>INSTAGRAM (Tasdiqlangan)</span>
+          </div>
+        );
+      }
+
+      return (
+        <div className="relative inline-block w-full">
+          <select
+            value={student.status && student.status !== ('INSTAGRAM' as any) ? student.status : ''}
+            onChange={(e) => {
+              const newStatus = e.target.value as StudentStatus;
+              if (newStatus) {
+                onUpdateStudent(student.id, { 
+                  status: newStatus,
+                  targetStatusState: 'status_assigned'
+                });
+              }
+            }}
+            className="appearance-none text-xs font-bold px-3 py-1.5 rounded-full border border-pink-300 bg-pink-50/90 text-pink-800 hover:bg-pink-100 cursor-pointer w-full focus:outline-none focus:ring-2 focus:ring-pink-400 transition shadow-xs pr-6"
+            title="Admin tasdiqlagan! Murojaat statusini tanlang"
+          >
+            <option value="" disabled className="bg-white text-pink-800 font-extrabold py-1">
+              📸 INSTAGRAM (Status tanlang...)
+            </option>
+            {STATUS_OPTIONS.map((opt) => (
+              <option key={opt} value={opt} className="bg-white text-slate-900 font-bold py-1">
+                {opt}
+              </option>
+            ))}
+          </select>
+          <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-pink-600">
+            <span className="text-[10px]">▼</span>
+          </div>
+        </div>
+      );
+    }
+
+    // Oddiy murojaat YOKI status tanlangan target lid ('status_assigned')
     const currentStatus: StudentStatus = student.status || '🟡 Yangi murojaat';
     
     let colorClass = "bg-amber-50 text-amber-900 border-amber-300/80 hover:bg-amber-100/90";
@@ -457,7 +530,10 @@ export default function ExcelTable({
       <div className="relative inline-block w-full">
         <select
           value={currentStatus}
-          onChange={(e) => onUpdateStudent(student.id, { status: e.target.value as StudentStatus })}
+          onChange={(e) => onUpdateStudent(student.id, { 
+            status: e.target.value as StudentStatus,
+            ...(isTargetLead ? { targetStatusState: 'status_assigned' } : {})
+          })}
           className={`appearance-none text-xs font-bold px-3 py-1.5 rounded-full border cursor-pointer w-full focus:outline-none focus:ring-2 focus:ring-indigo-400 transition shadow-xs ${colorClass}`}
           title="Statusni o'zgartirish uchun bosing"
         >

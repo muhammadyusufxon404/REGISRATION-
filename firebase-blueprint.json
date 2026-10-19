@@ -65,6 +65,27 @@
         "branchName": {
           "type": "string",
           "description": "Filial nomi (masalan: Guliston 1-filial)"
+        },
+        "targetLeadId": {
+          "type": "string",
+          "description": "Bog'langan target lidining noyob IDsi"
+        },
+        "targetStatusState": {
+          "type": "string",
+          "enum": ["pending_admin", "ready_for_status", "status_assigned"],
+          "description": "Target lidining status ruxsat holati"
+        },
+        "adminConfirmed": {
+          "type": "boolean",
+          "description": "Admin tomonidan O'qishga qoldi tasdiqlanganmi"
+        },
+        "adminConfirmedAt": {
+          "type": "string",
+          "description": "Admin tasdiqlagan vaqt"
+        },
+        "adminConfirmedBy": {
+          "type": "string",
+          "description": "Tasdiqlagan admin"
         }
       },
       "required": ["id", "name", "phone", "age", "subject", "teacher", "group", "regDate", "status"]

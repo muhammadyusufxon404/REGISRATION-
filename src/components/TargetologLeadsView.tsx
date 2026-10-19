@@ -846,6 +846,27 @@ export default function TargetologLeadsView({
                       {/* Harakat */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1.5">
+                          {/* Admin: To'g'ridan-to'g'ri «O‘qishga qoldi» tasdiqlash */}
+                          {isAdmin && (
+                            lead.status === 'O‘qishga qoldi' ? (
+                              <span className="py-1 px-2.5 bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold rounded-lg flex items-center gap-1 shadow-2xs">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Tasdiqlangan</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onConvertToStudent(lead, lead.branchId, "Admin tomonidan «O‘qishga qoldi» tasdiqlandi")}
+                                className="py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-lg transition shadow-xs flex items-center gap-1 cursor-pointer"
+                                title="Admin tasdiqlashi: Murojaatlar bo‘limida status belgilash ruxsatini ochish"
+                                id={`btn-oqishga-qoldi-${lead.id}`}
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>O‘qishga qoldi</span>
+                              </button>
+                            )
+                          )}
+
                           {/* Admin: Qo'ng'iroq / Natija belgilash */}
                           {isAdmin && (
                             <button
@@ -1251,9 +1272,9 @@ export default function TargetologLeadsView({
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="w-5 h-5 text-emerald-200 shrink-0" />
                     <div className="text-left">
-                      <p className="font-extrabold text-sm">1. O‘qishga qoldi</p>
+                      <p className="font-extrabold text-sm">1. O‘qishga qoldi (Tasdiqlash)</p>
                       <p className="text-[10px] text-emerald-100 font-medium">
-                        "{getBranchName(actionLead.branchId, actionLead.branchName)}" asosiy CRM lidlar bazasiga o'tkazish
+                        "{getBranchName(actionLead.branchId, actionLead.branchName)}" CRM Murojaatlar bo‘limida status belgilash ruxsatini ochish
                       </p>
                     </div>
                   </div>
