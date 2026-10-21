@@ -260,3 +260,29 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramBotConfig = {
   notifyMorningDigestAt0900: true
 };
 
+// ==========================================
+// NOTIFICATIONS SYSTEM (Bildirishnomalar tizimi)
+// ==========================================
+export type NotificationType = 
+  | 'new_lead'            // Yangi murojaat kelganda
+  | 'unhandled_lead'      // 15 daqiqa davomida ishlov berilmagan murojaat
+  | 'student_registered'  // Yangi o'quvchi ro'yxatdan o'tganda (O'qishga qoldi)
+  | 'status_changed'      // Murojaat statusi o'zgarganda
+  | 'system';             // Tizim xabarnomasi
+
+export interface AppNotification {
+  id: string;             // Noyob kalit (masalan notif_new_STD-123 yoki notif_unhandled_TL-456)
+  type: NotificationType;
+  title: string;          // Sarlavha (masalan: "Yangi murojaat", "Ishlov berilmagan murojaat")
+  message: string;        // Xabar matni
+  studentId?: string;     // Bog'langan murojaat / o'quvchi IDsi
+  branchId?: string;      // Filial ID
+  branchName?: string;    // Filial nomi
+  course?: string;        // Kurs / Fan
+  source?: string;        // Manba (Telegram, Instagram, ...)
+  oldStatus?: string;     // Eski status (status_changed bo'lsa)
+  newStatus?: string;     // Yangi status (status_changed bo'lsa)
+  read: boolean;          // O'qilganlik holati
+  readAt?: string;        // O'qilgan vaqt
+  createdAt: string;      // Yaratilgan vaqt (ISO format)
+}

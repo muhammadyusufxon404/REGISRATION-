@@ -25,6 +25,7 @@ import {
   PeriodType,
   BOT_MAIN_MENU_KEYBOARD 
 } from './botLogic';
+import { startNotificationScheduler } from './notificationScheduler';
 
 // Silence transient internal SDK connection logs
 setLogLevel('silent');
@@ -1663,6 +1664,9 @@ async function loadInitialDataFromFirestore() {
 }
 
 export function initializeBotSync() {
+  // Start 15-minute unhandled leads background scheduler
+  startNotificationScheduler(db, getCachedStudents);
+
   // Load initial data immediately on server boot, then initiate single polling lifecycle
   loadInitialDataFromFirestore()
     .then(() => {

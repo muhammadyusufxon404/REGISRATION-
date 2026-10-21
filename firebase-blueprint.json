@@ -449,6 +449,62 @@
         }
       },
       "required": ["id", "name", "username", "password", "isActive", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "System and lead notifications for MAGISTR CRM admins",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique notification identifier"
+        },
+        "type": {
+          "type": "string",
+          "description": "Notification type (new_lead, unhandled_lead, student_registered, status_changed, system)"
+        },
+        "title": {
+          "type": "string",
+          "description": "Notification title"
+        },
+        "message": {
+          "type": "string",
+          "description": "Notification body message"
+        },
+        "studentId": {
+          "type": "string",
+          "description": "Linked student/lead ID"
+        },
+        "branchId": {
+          "type": "string",
+          "description": "Branch office ID"
+        },
+        "branchName": {
+          "type": "string",
+          "description": "Branch office display name"
+        },
+        "course": {
+          "type": "string",
+          "description": "Associated course name"
+        },
+        "source": {
+          "type": "string",
+          "description": "Lead source (Telegram, Instagram, etc.)"
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether notification has been marked as read"
+        },
+        "readAt": {
+          "type": "string",
+          "description": "Timestamp when read"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp in ISO format"
+        }
+      },
+      "required": ["id", "type", "title", "message", "read", "createdAt"]
     }
   },
   "firestore": {
@@ -487,6 +543,10 @@
     "statistics_viewers/{viewerId}": {
       "schema": "StatisticsViewer",
       "description": "Statistics viewer user accounts with read-only access"
+    },
+    "notifications/{notificationId}": {
+      "schema": "Notification",
+      "description": "Admin real-time notifications for leads, registrations and unhandled reminders"
     }
   }
 }

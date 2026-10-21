@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Student, StudentStatus, STATUS_OPTIONS, LEAD_SOURCES, Reminder, 
   Branch, AuthSession, SuperAdminConfig, DEFAULT_BRANCH_ID, DEFAULT_BRANCH_NAME, DEFAULT_ADMIN_CONFIG,
-  Targetologist, TargetologLead, TargetologLeadStatus, RegistrationLink, StatisticsViewer
+  Targetologist, TargetologLead, TargetologLeadStatus, RegistrationLink, StatisticsViewer,
+  AppNotification
 } from './types';
 import { INITIAL_STUDENTS, INITIAL_REMINDERS } from './initialData';
 import ExcelTable from './components/ExcelTable';
@@ -14,6 +15,8 @@ import DailyReportModal from './components/DailyReportModal';
 import TargetologLeadsView from './components/TargetologLeadsView';
 import RegistrationLandingPage from './components/RegistrationLandingPage';
 import RegistrationLinksView from './components/RegistrationLinksView';
+import NotificationBell from './components/NotificationBell';
+import StudentDetailModal from './components/StudentDetailModal';
 import ModalOverlay from './components/ModalOverlay';
 import { 
   FileSpreadsheet, UserPlus, X, Calendar, User, Phone, Check, UserCheck, Clock, Trash2, Cloud, CloudOff, Loader2, BookOpen, GraduationCap, Tag, AlertTriangle, Download, RefreshCw, ShieldCheck, Lock, LogOut, Bell,
@@ -28,6 +31,8 @@ import { exportDailyStatsToExcel, exportWeeklyStatsToExcel, exportAllStudentsToE
 import { compareStudentsNewestFirst } from './utils/dateUtils';
 import { AdminLoginModal, AdminPanelModal } from './components/AdminPanel';
 import { TelegramBotModal } from './components/TelegramBotModal';
+import { playNotificationSound } from './utils/audioUtils';
+import { showBrowserNotification } from './utils/browserNotification';
 import { safeFetchJson } from './lib/api';
 import defaultPromoBanner from './assets/images/magistr_promo_banner_1790488526595.webp';
 import defaultIeltsBanner from './assets/images/magistr_ielts_banner_1790488540012.webp';
@@ -145,6 +150,13 @@ export default function App() {
     } catch (e) {}
     return [];
   });
+  const [notifications, setNotifications] = useState<AppNotification[]>(() => {
+    try {
+      const stored = localStorage.getItem('magistr_cached_notifications_v1');
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+    return [];
+  });
   const [loading, setLoading] = useState<boolean>(() => {
     try {
       const stored = localStorage.getItem(CACHE_KEYS.STUDENTS);
@@ -203,6 +215,7 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
   const [showBranchModal, setShowBranchModal] = useState<boolean>(false);
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<string>('all');
+  const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
 
   // Admin panel state & Auth
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
@@ -755,6 +768,64 @@ export default function App() {
     return () => unsubscribe();
   }, [publicLinkSlug]);
 
+  // Load and listen to Firestore real-time updates for Notifications (CRM only)
+  useEffect(() => {
+    if (publicLinkSlug) return;
+
+    let isFirstLoad = true;
+    const colRef = collection(db, 'notifications');
+    const unsubscribe = onSnapshot(colRef, (snapshot) => {
+      const list: AppNotification[] = [];
+      const newIncoming: AppNotification[] = [];
+
+      snapshot.docChanges().forEach((change) => {
+        if (change.type === 'added') {
+          const item = change.doc.data() as AppNotification;
+          if (!isFirstLoad && !item.read) {
+            newIncoming.push(item);
+          }
+        }
+      });
+
+      snapshot.forEach((docSnap) => {
+        list.push({ ...docSnap.data(), id: docSnap.id } as AppNotification);
+      });
+
+      // Sort newest first
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      setNotifications(list);
+      try {
+        localStorage.setItem('magistr_cached_notifications_v1', JSON.stringify(list));
+      } catch (e) {}
+
+      // Play audio chime and display OS browser pop-up for newly incoming notifications
+      if (!isFirstLoad && newIncoming.length > 0) {
+        const latest = newIncoming[0];
+        const soundType = latest.type === 'student_registered' ? 'success' : latest.type === 'unhandled_lead' ? 'reminder' : 'alert';
+        playNotificationSound(soundType);
+
+        showBrowserNotification({
+          title: latest.title,
+          body: latest.message,
+          tag: latest.id,
+          onClick: () => {
+            if (latest.studentId) {
+              const matched = students.find(s => s.id === latest.studentId || s.targetLeadId === latest.studentId);
+              if (matched) setSelectedStudent(matched);
+            }
+          }
+        });
+      }
+
+      isFirstLoad = false;
+    }, (error) => {
+      console.warn("Firestore notifications subscription warning:", error);
+    });
+
+    return () => unsubscribe();
+  }, [publicLinkSlug, students]);
+
   // Dedicated Effect: Public Registration Link Lookup with parallel query, caching, and instant render
   useEffect(() => {
     if (!publicLinkSlug) {
@@ -1007,6 +1078,24 @@ export default function App() {
       const batch = writeBatch(db);
       batch.set(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(newLead));
       batch.set(doc(db, 'students', leadId), cleanFirestoreData(newStudent));
+
+      // Barcha adminlarga «Yangi murojaat» bildirishnomasi
+      const notifId = `notif_new_${leadId}`;
+      const newNotif: AppNotification = {
+        id: notifId,
+        type: 'new_lead',
+        title: 'Yangi murojaat',
+        message: `Yangi murojaat kelib tushdi. Ism: ${newLead.name}. Telefon: ${newLead.phone}. Manba: Instagram. Filial: ${branchName}.`,
+        studentId: leadId,
+        branchId,
+        branchName,
+        course: newLead.subject,
+        source: 'Instagram',
+        read: false,
+        createdAt: nowIso
+      };
+      batch.set(doc(db, 'notifications', notifId), cleanFirestoreData(newNotif));
+
       await batch.commit();
 
       return true;
@@ -1190,6 +1279,23 @@ export default function App() {
         };
         batch.set(studentRef, cleanFirestoreData(freshStudent));
       }
+
+      // Barcha adminlarga «Yangi o‘quvchi ro‘yxatdan o‘tdi» bildirishnomasi
+      const notifId = `notif_reg_${lead.id}_${Date.now()}`;
+      const regNotif: AppNotification = {
+        id: notifId,
+        type: 'student_registered',
+        title: 'Yangi o‘quvchi ro‘yxatdan o‘tdi',
+        message: `${lead.name} ro‘yxatdan o‘tdi. Filial: ${branchInfo.name}. Kurs: ${lead.subject || 'Kurs'}.`,
+        studentId: lead.id,
+        branchId: branchInfo.id,
+        branchName: branchInfo.name,
+        course: lead.subject,
+        source: 'Instagram',
+        read: false,
+        createdAt: nowIso
+      };
+      batch.set(doc(db, 'notifications', notifId), cleanFirestoreData(regNotif));
 
       await batch.commit();
       return true;
@@ -1481,6 +1587,24 @@ export default function App() {
       const batch = writeBatch(db);
       batch.set(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(newLead));
       batch.set(doc(db, 'students', leadId), cleanFirestoreData(newStudent));
+
+      // Barcha adminlarga «Yangi murojaat» bildirishnomasi
+      const notifId = `notif_new_${leadId}`;
+      const newNotif: AppNotification = {
+        id: notifId,
+        type: 'new_lead',
+        title: 'Yangi murojaat',
+        message: `Yangi murojaat kelib tushdi. Ism: ${newLead.name}. Telefon: ${newLead.phone}. Manba: Instagram. Filial: ${leadData.branchName}.`,
+        studentId: leadId,
+        branchId: leadData.branchId,
+        branchName: leadData.branchName,
+        course: newLead.subject,
+        source: 'Instagram',
+        read: false,
+        createdAt: nowIso
+      };
+      batch.set(doc(db, 'notifications', notifId), cleanFirestoreData(newNotif));
+
       await batch.commit();
 
       // Increment submission count on registration_links
@@ -1825,6 +1949,23 @@ export default function App() {
 
       const docRef = doc(db, 'students', generatedId);
       await setDoc(docRef, freshStudent);
+
+      // Barcha adminlarga «Yangi murojaat» bildirishnomasi
+      const notifId = `notif_new_${generatedId}`;
+      const newNotif: AppNotification = {
+        id: notifId,
+        type: 'new_lead',
+        title: 'Yangi murojaat',
+        message: `Yangi murojaat kelib tushdi. Ism: ${freshStudent.name}. Telefon: ${freshStudent.phone}. Manba: ${freshStudent.source}. Filial: ${branchInfo.name}.`,
+        studentId: generatedId,
+        branchId: branchInfo.id,
+        branchName: branchInfo.name,
+        course: freshStudent.subject,
+        source: freshStudent.source,
+        read: false,
+        createdAt: freshStudent.registeredAt || new Date().toISOString()
+      };
+      setDoc(doc(db, 'notifications', notifId), cleanFirestoreData(newNotif)).catch(e => console.warn("Could not save new lead notification:", e));
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `students`);
     }
@@ -1879,9 +2020,32 @@ export default function App() {
       if (updatedFields.adminConfirmed !== undefined) cleanedFields.adminConfirmed = updatedFields.adminConfirmed;
       if (updatedFields.adminConfirmedAt !== undefined) cleanedFields.adminConfirmedAt = updatedFields.adminConfirmedAt;
       if (updatedFields.adminConfirmedBy !== undefined) cleanedFields.adminConfirmedBy = updatedFields.adminConfirmedBy;
-      // registeredAt is deliberately not modifiable to preserve immutable audit timestamp
-
       await updateDoc(docRef, cleanedFields);
+
+      // Status o'zgarganda bildirishnoma yuborish (C: Ro'yxatdan o'tganda, D: Status o'zgarganda)
+      if (existingStudent && updatedFields.status && updatedFields.status !== existingStudent.status) {
+        const isRegistered = updatedFields.status.includes('O‘qishga qoldi') || updatedFields.status.includes("O'qishga qoldi");
+        const notifId = isRegistered ? `notif_reg_${id}_${Date.now()}` : `notif_status_${id}_${Date.now()}`;
+
+        const statusNotif: AppNotification = {
+          id: notifId,
+          type: isRegistered ? 'student_registered' : 'status_changed',
+          title: isRegistered ? 'Yangi o‘quvchi ro‘yxatdan o‘tdi' : 'Murojaat statusi o‘zgardi',
+          message: isRegistered
+            ? `${existingStudent.name} ro‘yxatdan o‘tdi. Filial: ${existingStudent.branchName || 'Filial'}. Kurs: ${existingStudent.subject || existingStudent.course || 'Kurs'}.`
+            : `${existingStudent.name} statusi "${existingStudent.status}" dan "${updatedFields.status}" ga o‘zgartirildi.`,
+          studentId: id,
+          branchId: existingStudent.branchId || '',
+          branchName: existingStudent.branchName || '',
+          course: existingStudent.subject || existingStudent.course || '',
+          source: existingStudent.source || '',
+          oldStatus: existingStudent.status,
+          newStatus: updatedFields.status,
+          read: false,
+          createdAt: new Date().toISOString()
+        };
+        setDoc(doc(db, 'notifications', notifId), cleanFirestoreData(statusNotif)).catch(e => console.warn("Could not save status notification:", e));
+      }
 
       // Agar target lid bo'lsa, Target bo'limidagi yozuv bilan ham sinxronlashtirish
       if (existingStudent?.targetLeadId) {
@@ -2128,6 +2292,80 @@ export default function App() {
   }, [targetologLeads, session]);
 
   const unhandledTargetologCount = visibleTargetologLeads.filter(l => l.status === 'Yangi').length;
+
+  // Isolated notifications per role/branch
+  const visibleNotifications = useMemo(() => {
+    if (!session) return [];
+    if (session.role === 'superadmin') return notifications;
+    if (session.role === 'branch' && session.branchId) {
+      return notifications.filter(n => !n.branchId || n.branchId === session.branchId || n.branchId === 'all');
+    }
+    return notifications;
+  }, [notifications, session]);
+
+  const handleMarkNotificationAsRead = async (id: string) => {
+    try {
+      await updateDoc(doc(db, 'notifications', id), {
+        read: true,
+        readAt: new Date().toISOString()
+      });
+    } catch (e) {
+      console.warn("Could not mark notification as read:", e);
+    }
+  };
+
+  const handleMarkAllNotificationsAsRead = async () => {
+    try {
+      const unreadList = visibleNotifications.filter(n => !n.read);
+      if (unreadList.length === 0) return;
+      const batch = writeBatch(db);
+      const nowIso = new Date().toISOString();
+      unreadList.forEach(n => {
+        batch.update(doc(db, 'notifications', n.id), {
+          read: true,
+          readAt: nowIso
+        });
+      });
+      await batch.commit();
+    } catch (e) {
+      console.warn("Could not mark all notifications as read:", e);
+    }
+  };
+
+  const handleDeleteNotification = async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'notifications', id));
+    } catch (e) {
+      console.warn("Could not delete notification:", e);
+    }
+  };
+
+  const handleClearAllNotifications = async () => {
+    if (visibleNotifications.length === 0) return;
+    if (!window.confirm("Barcha bildirishnomalarni tozalashni tasdiqlaysizmi?")) return;
+    try {
+      const batch = writeBatch(db);
+      visibleNotifications.forEach(n => {
+        batch.delete(doc(db, 'notifications', n.id));
+      });
+      await batch.commit();
+    } catch (e) {
+      console.warn("Could not clear all notifications:", e);
+    }
+  };
+
+  const handleSelectStudentFromNotification = (studentId: string) => {
+    const found = students.find(s => s.id === studentId || s.targetLeadId === studentId);
+    if (found) {
+      setSelectedStudent(found);
+    } else {
+      getDoc(doc(db, 'students', studentId)).then(snap => {
+        if (snap.exists()) {
+          setSelectedStudent({ ...snap.data(), id: snap.id } as Student);
+        }
+      }).catch(() => {});
+    }
+  };
 
   // When accessing a public registration link from Meta Ads
   if (publicLinkSlug) {
@@ -2572,6 +2810,18 @@ export default function App() {
                   <LogOut className="w-4 h-4" />
                 </button>
               </div>
+            )}
+
+            {/* Bildirishnomalar Hub (Bell & Dropdown) */}
+            {session.role !== 'targetolog' && (
+              <NotificationBell
+                notifications={visibleNotifications}
+                onMarkAsRead={handleMarkNotificationAsRead}
+                onMarkAllAsRead={handleMarkAllNotificationsAsRead}
+                onDeleteNotification={handleDeleteNotification}
+                onClearAll={handleClearAllNotifications}
+                onSelectStudent={handleSelectStudentFromNotification}
+              />
             )}
 
             <div className="meta bg-slate-100 px-3 py-1 rounded-lg border border-slate-200 text-slate-700 font-mono font-semibold hidden lg:block text-xs">
@@ -3217,6 +3467,16 @@ export default function App() {
         />
       )}
 
+      {/* Student Detail Modal (Opened from notification, direct link, or search) */}
+      {selectedStudent && (
+        <StudentDetailModal
+          student={selectedStudent}
+          onClose={() => setSelectedStudent(null)}
+          onUpdateStudent={handleUpdateStudent}
+          onDeleteStudent={handleDeleteStudent}
+          readOnly={session?.role === 'statistics_viewer'}
+        />
+      )}
     </div>
   );
 }
