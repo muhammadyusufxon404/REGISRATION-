@@ -134,18 +134,20 @@ export default function StudentDetailModal({
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs">
             <div>
               <span className="meta text-slate-500 block mb-1">Hozirgi Status:</span>
-              {student.targetLeadId && student.targetStatusState === 'pending_admin' ? (
+              {student.targetLeadId && student.targetStatusState === 'pending_admin' && student.status !== '🔴 Rad etdi' ? (
                 <div className="flex items-center gap-1.5 text-pink-700 font-black text-sm">
                   <Instagram className="w-4 h-4 text-pink-600" />
                   <span>INSTAGRAM</span>
                   <span className="text-xs font-semibold text-slate-500">(Admin tasdiqlashi kutilmoqda)</span>
                 </div>
               ) : (
-                <span className="text-sm font-extrabold text-blue-600">{student.status}</span>
+                <span className={`text-sm font-extrabold ${student.status === '🔴 Rad etdi' ? 'text-rose-600' : 'text-blue-600'}`}>
+                  {student.status}
+                </span>
               )}
             </div>
 
-            {student.targetLeadId && student.targetStatusState === 'pending_admin' ? (
+            {student.targetLeadId && student.targetStatusState === 'pending_admin' && student.status !== '🔴 Rad etdi' ? (
               <div className="flex items-center gap-1.5 px-3 py-1.5 bg-pink-50 border border-pink-200 text-pink-800 rounded-lg text-xs font-bold shadow-2xs">
                 <Lock className="w-3.5 h-3.5 text-pink-600 shrink-0" />
                 <span>Status bloklangan: Admin Target bo‘limida «O‘qishga qoldi» tugmasini bosishi kerak</span>

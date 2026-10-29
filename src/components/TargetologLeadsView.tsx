@@ -79,6 +79,7 @@ export default function TargetologLeadsView({
   const [editSubject, setEditSubject] = useState('');
   const [editBranchId, setEditBranchId] = useState('');
   const [editComment, setEditComment] = useState('');
+  const [editStatus, setEditStatus] = useState<TargetologLeadStatus>('Yangi');
 
   // Helper to get branch name safely
   const getBranchName = (branchId?: string, fallbackName?: string) => {
@@ -95,6 +96,7 @@ export default function TargetologLeadsView({
     setEditSubject(lead.subject);
     setEditBranchId(lead.branchId || branches[0]?.id || '');
     setEditComment(lead.comment || '');
+    setEditStatus(lead.status || 'Yangi');
   };
 
   // Base leads accessible to this user
@@ -284,7 +286,8 @@ export default function TargetologLeadsView({
         subject: editSubject.trim(),
         branchId: editBranchId,
         branchName,
-        comment: editComment.trim()
+        comment: editComment.trim(),
+        status: editStatus
       });
       if (success) {
         setEditingLead(null);
@@ -294,9 +297,13 @@ export default function TargetologLeadsView({
     }
   };
 
-  // Admin Quick Action Handler
+  // Quick Action / Status Handler (Admin & Targetolog)
   const handleAdminAction = async (status: TargetologLeadStatus) => {
     if (!actionLead) return;
+    if (status === 'O‘qishga qoldi' && !isAdmin) {
+      alert("«O‘qishga qoldi» tasdiqlashini faqat filial yoki super admin amalga oshirishi mumkin!");
+      return;
+    }
     setIsSubmitting(true);
     try {
       if (status === 'O‘qishga qoldi') {
@@ -824,7 +831,47 @@ export default function TargetologLeadsView({
 
                       {/* Status */}
                       <td className="py-3.5 px-4">
-                        {getStatusBadge(lead.status)}
+                        <div className="relative inline-block min-w-[135px]">
+                          <select
+                            value={lead.status}
+                            disabled={isSubmitting}
+                            onChange={async (e) => {
+                              const newStatus = e.target.value as TargetologLeadStatus;
+                              if (newStatus === 'O‘qishga qoldi') {
+                                if (isAdmin) {
+                                  await onConvertToStudent(lead, lead.branchId, "Admin tomonidan «O‘qishga qoldi» tasdiqlandi");
+                                } else {
+                                  alert("«O‘qishga qoldi» statusini faqat filial yoki super admin tasdiqlashi mumkin!");
+                                }
+                              } else {
+                                await onAdminSetStatus(lead.id, newStatus);
+                              }
+                            }}
+                            className={`appearance-none text-xs font-bold px-3 py-1.5 rounded-full border cursor-pointer w-full focus:outline-none focus:ring-2 focus:ring-indigo-400 transition shadow-2xs pr-6 ${
+                              lead.status === 'Yangi'
+                                ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                                : lead.status === 'O‘qishga qoldi'
+                                ? 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100'
+                                : lead.status === 'Rad etdi'
+                                ? 'bg-rose-50 text-rose-900 border-rose-300 hover:bg-rose-100'
+                                : lead.status === 'Ko‘tarmadi'
+                                ? 'bg-orange-50 text-orange-900 border-orange-300 hover:bg-orange-100'
+                                : 'bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200'
+                            }`}
+                            title="Statusni o'zgartirish uchun tanlang"
+                          >
+                            <option value="Yangi" className="bg-white text-amber-800 font-bold">🟡 Yangi</option>
+                            {isAdmin && (
+                              <option value="O‘qishga qoldi" className="bg-white text-emerald-800 font-bold">🟢 O‘qishga qoldi</option>
+                            )}
+                            <option value="Rad etdi" className="bg-white text-rose-800 font-bold">🔴 Rad etdi</option>
+                            <option value="Keyinroq keladi" className="bg-white text-slate-800 font-bold">⚪️ Keyinroq keladi</option>
+                            <option value="Ko‘tarmadi" className="bg-white text-orange-800 font-bold">🟠 Ko‘tarmadi</option>
+                          </select>
+                          <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-slate-400">
+                            <span className="text-[10px]">▼</span>
+                          </div>
+                        </div>
                       </td>
 
                       {/* Izoh */}
@@ -838,7 +885,7 @@ export default function TargetologLeadsView({
                         )}
                         {lead.adminComment && (
                           <div className="mt-1 text-[11px] text-indigo-700 bg-indigo-50/70 p-1 rounded font-medium">
-                            <span className="font-bold">Admin:</span> {lead.adminComment}
+                            <span className="font-bold">Izoh:</span> {lead.adminComment}
                           </div>
                         )}
                       </td>
@@ -867,20 +914,18 @@ export default function TargetologLeadsView({
                             )
                           )}
 
-                          {/* Admin: Qo'ng'iroq / Natija belgilash */}
-                          {isAdmin && (
-                            <button
-                              onClick={() => {
-                                setActionLead(lead);
-                                setActionAdminComment(lead.adminComment || '');
-                              }}
-                              className="py-1.5 px-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-xs rounded-lg transition border border-indigo-200 flex items-center gap-1 cursor-pointer"
-                              title="Natijani belgilash"
-                            >
-                              <PhoneCall className="w-3.5 h-3.5 text-indigo-600" />
-                              <span>Natija</span>
-                            </button>
-                          )}
+                          {/* Qo'ng'iroq / Natija belgilash (Admin & Targetolog) */}
+                          <button
+                            onClick={() => {
+                              setActionLead(lead);
+                              setActionAdminComment(lead.adminComment || '');
+                            }}
+                            className="py-1.5 px-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-xs rounded-lg transition border border-indigo-200 flex items-center gap-1 cursor-pointer"
+                            title="Natijani belgilash"
+                          >
+                            <PhoneCall className="w-3.5 h-3.5 text-indigo-600" />
+                            <span>Natija</span>
+                          </button>
 
                           {/* Targetolog or Admin: Tahrirlash */}
                           <button
@@ -1133,6 +1178,24 @@ export default function TargetologLeadsView({
             </div>
 
             <div className="space-y-1">
+              <label className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1">
+                <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                Status
+              </label>
+              <select
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value as TargetologLeadStatus)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-600 focus:bg-white rounded-xl text-xs font-bold text-slate-900 cursor-pointer"
+              >
+                <option value="Yangi">🟡 Yangi</option>
+                {isAdmin && <option value="O‘qishga qoldi">🟢 O‘qishga qoldi</option>}
+                <option value="Rad etdi">🔴 Rad etdi (Rad etildi)</option>
+                <option value="Keyinroq keladi">⚪️ Keyinroq keladi</option>
+                <option value="Ko‘tarmadi">🟠 Ko‘tarmadi</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
               <label className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">
                 Izoh
               </label>
@@ -1263,34 +1326,55 @@ export default function TargetologLeadsView({
                 </p>
 
                 {/* 1. O‘qishga qoldi */}
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => handleAdminAction('O‘qishga qoldi')}
-                  className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl transition shadow-md shadow-emerald-600/20 flex items-center justify-between cursor-pointer"
-                >
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-200 shrink-0" />
-                    <div className="text-left">
-                      <p className="font-extrabold text-sm">1. O‘qishga qoldi (Tasdiqlash)</p>
-                      <p className="text-[10px] text-emerald-100 font-medium">
-                        "{getBranchName(actionLead.branchId, actionLead.branchName)}" CRM Murojaatlar bo‘limida status belgilash ruxsatini ochish
-                      </p>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleAdminAction('O‘qishga qoldi')}
+                    className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl transition shadow-md shadow-emerald-600/20 flex items-center justify-between cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-5 h-5 text-emerald-200 shrink-0" />
+                      <div className="text-left">
+                        <p className="font-extrabold text-sm">1. O‘qishga qoldi (Tasdiqlash)</p>
+                        <p className="text-[10px] text-emerald-100 font-medium">
+                          "{getBranchName(actionLead.branchId, actionLead.branchName)}" CRM Murojaatlar bo‘limida status belgilash ruxsatini ochish
+                        </p>
+                      </div>
                     </div>
+                    <ArrowRight className="w-4 h-4 text-emerald-200 shrink-0" />
+                  </button>
+                ) : (
+                  <div className="w-full py-2.5 px-3 bg-slate-100 border border-slate-200 rounded-xl text-slate-500 text-xs flex items-center justify-between">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-slate-400" />
+                      O‘qishga qoldi (Faqat filial admini tasdiqlaydi)
+                    </span>
+                    <span className="text-[10px] font-mono bg-slate-200/80 px-2 py-0.5 rounded">Admin tasdiqi</span>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-emerald-200 shrink-0" />
-                </button>
+                )}
 
-                <div className="grid grid-cols-3 gap-2 pt-1">
+                <div className="grid grid-cols-4 gap-2 pt-1">
+                  {/* Yangi (Qaytarish) */}
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleAdminAction('Yangi')}
+                    className="py-2.5 px-2 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-extrabold text-xs rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                    <span className="text-[11px]">Yangi</span>
+                  </button>
+
                   {/* 2. Rad etdi */}
                   <button
                     type="button"
                     disabled={isSubmitting}
                     onClick={() => handleAdminAction('Rad etdi')}
-                    className="py-2.5 px-3 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-extrabold text-xs rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer"
+                    className="py-2.5 px-2 bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 font-extrabold text-xs rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer shadow-2xs"
                   >
                     <XCircle className="w-4 h-4 text-rose-500" />
-                    <span>2. Rad etdi</span>
+                    <span className="text-[11px]">Rad etdi</span>
                   </button>
 
                   {/* 3. Keyinroq keladi */}
@@ -1298,10 +1382,10 @@ export default function TargetologLeadsView({
                     type="button"
                     disabled={isSubmitting}
                     onClick={() => handleAdminAction('Keyinroq keladi')}
-                    className="py-2.5 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-300 text-slate-700 font-extrabold text-xs rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer"
+                    className="py-2.5 px-2 bg-slate-50 hover:bg-slate-100 border border-slate-300 text-slate-700 font-extrabold text-xs rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer"
                   >
                     <Clock className="w-4 h-4 text-slate-500" />
-                    <span>3. Keyinroq</span>
+                    <span className="text-[11px]">Keyinroq</span>
                   </button>
 
                   {/* 4. Ko‘tarmadi */}
@@ -1309,10 +1393,10 @@ export default function TargetologLeadsView({
                     type="button"
                     disabled={isSubmitting}
                     onClick={() => handleAdminAction('Ko‘tarmadi')}
-                    className="py-2.5 px-3 bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-800 font-extrabold text-xs rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer"
+                    className="py-2.5 px-2 bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-800 font-extrabold text-xs rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer"
                   >
                     <PhoneOff className="w-4 h-4 text-orange-600" />
-                    <span>4. Ko‘tarmadi</span>
+                    <span className="text-[11px]">Ko‘tarmadi</span>
                   </button>
                 </div>
               </div>

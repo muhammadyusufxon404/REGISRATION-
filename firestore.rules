@@ -28,11 +28,17 @@ service cloud.firestore {
     }
 
     function isTargetStatusChangeAllowed(existing, incoming) {
-      // If this student is an unapproved target lead ('pending_admin'), changing status is forbidden
+      // If this student is an unapproved target lead ('pending_admin'), normal status change from CRM table is blocked
+      // UNLESS admin approves (incoming.targetStatusState != 'pending_admin') 
+      // OR targetolog/admin marks it rejected ('🔴 Rad etdi')
+      // OR resetting back to initial ('🟡 Yangi murojaat')
       return !(existing.keys().hasAny(['targetLeadId']) 
         && existing.targetStatusState == 'pending_admin' 
+        && incoming.targetStatusState == 'pending_admin'
         && incoming.keys().hasAny(['status'])
-        && incoming.status != existing.status);
+        && incoming.status != existing.status
+        && incoming.status != '🔴 Rad etdi'
+        && incoming.status != '🟡 Yangi murojaat');
     }
 
     // Primary students collection rules

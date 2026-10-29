@@ -245,9 +245,9 @@ export default function ExcelTable({
     // Immutable fields and readOnly mode cannot be edited inline
     if (readOnly || field === 'id' || field === 'registeredAt') return;
     
-    // Target lid bo'lsa va admin hali tasdiqlamagan bo'lsa, status tahrirlash bloklangan
+    // Target lid bo'lsa va admin hali tasdiqlamagan bo'lsa (va rad etilmagan bo'lsa), status tahrirlash bloklangan
     const studentObj = students.find(s => s.id === studentId);
-    if (field === 'status' && studentObj?.targetLeadId && studentObj?.targetStatusState === 'pending_admin') {
+    if (field === 'status' && studentObj?.targetLeadId && studentObj?.targetStatusState === 'pending_admin' && studentObj.status !== '🔴 Rad etdi') {
       alert("Status bloklangan: Admin Target bo‘limida «O‘qishga qoldi» tugmasini bosmaguncha status belgilash taqiqlangan!");
       return;
     }
@@ -443,8 +443,21 @@ export default function ExcelTable({
     const targetState = student.targetStatusState || (isTargetLead ? 'pending_admin' : undefined);
 
     // 1- va 2-BOSQICH: Target lid, ammo admin hali «O‘qishga qoldi»ni bosmagan
-    // Status maydoni o‘rnida INSTAGRAM yozuvi turadi, status tanlash va menyu bloklangan!
+    // MUHIM QOIDA: Agar targetolog murojaat uchun "Rad etildi" ("🔴 Rad etdi") statusini tanlasa,
+    // asosiy jadvalda ham Instagram belgisi o‘rniga "🔴 Rad etdi" statusi ko‘rsatiladi!
     if (isTargetLead && targetState === 'pending_admin') {
+      if (student.status === '🔴 Rad etdi' || student.status?.includes('Rad etdi')) {
+        return (
+          <div 
+            className="text-xs font-bold px-3 py-1.5 rounded-full border border-rose-300 bg-rose-50 text-rose-900 text-center shadow-xs flex items-center justify-center gap-1.5 select-none"
+            title="Targetolog tomonidan rad etilgan (Instagram lidi)"
+          >
+            <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0"></span>
+            <span>🔴 Rad etdi</span>
+          </div>
+        );
+      }
+
       return (
         <div 
           className="relative inline-flex items-center justify-center gap-1.5 w-full py-1.5 px-3 rounded-full text-xs font-black bg-gradient-to-r from-pink-500 via-rose-500 to-purple-600 text-white shadow-xs cursor-not-allowed select-none border border-pink-400/40"

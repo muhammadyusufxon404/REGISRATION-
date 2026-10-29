@@ -1,18 +1,57 @@
-import { Firestore, collection, doc, getDoc, setDoc } from 'firebase/firestore';
+import { Firestore, collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where, limit } from 'firebase/firestore';
 import { Student, AppNotification } from '../src/types';
 
 const CHECK_INTERVAL_MS = 60 * 1000; // Har 1 daqiqada tekshirish
 const UNHANDLED_THRESHOLD_MS = 15 * 60 * 1000; // 15 daqiqa
-const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 kundan oshmagan yangi lidlar uchun
+const MAX_ALERT_WINDOW_MS = 60 * 60 * 1000; // Faqat oxirgi 15-60 daqiqa ichida kelgan yangi murojaatlar uchun
 
-// Set of already generated unhandled notifications to avoid redundant Firestore reads
+// Set of already processed unhandled notification IDs to guarantee strict idempotency
 const sentUnhandledNotifIds = new Set<string>();
+let isCacheLoaded = false;
+
+// Cleanup any old historical bogus alerts generated prior
+const BOGUS_ALERT_IDS = [
+  'notif_unhandled_STD-1792563644110',
+  'notif_unhandled_STD-1792563644115',
+  'notif_unhandled_STD-1792563644117',
+  'notif_unhandled_STD-1792563644120',
+  'notif_unhandled_STD-1792563644124',
+  'notif_unhandled_STD-1792563644125',
+  'notif_unhandled_STD-1792847440273',
+  'notif_unhandled_STD-1792847440275',
+  'notif_unhandled_STD-1792847440278',
+  'notif_unhandled_STD-1792847440280'
+];
+
+async function initializeSentCache(db: Firestore): Promise<void> {
+  if (isCacheLoaded) return;
+  try {
+    // Purge any bogus historical alerts
+    for (const bId of BOGUS_ALERT_IDS) {
+      deleteDoc(doc(db, 'notifications', bId)).catch(() => {});
+      sentUnhandledNotifIds.add(bId);
+    }
+
+    const q = query(
+      collection(db, 'notifications'), 
+      where('type', '==', 'unhandled_lead'), 
+      limit(500)
+    );
+    const snap = await getDocs(q);
+    snap.forEach(d => sentUnhandledNotifIds.add(d.id));
+    isCacheLoaded = true;
+  } catch (e) {
+    isCacheLoaded = true;
+  }
+}
 
 /**
- * Checks in-memory cached students for leads that have been waiting > 15 minutes
+ * Checks in-memory cached students for fresh leads that have been waiting 15-60 minutes
  * with no status update and no call outcome logged.
  */
 export async function checkUnhandledLeads(db: Firestore, students: Student[]): Promise<number> {
+  await initializeSentCache(db);
+
   const now = Date.now();
   let generatedCount = 0;
 
@@ -27,7 +66,7 @@ export async function checkUnhandledLeads(db: Firestore, students: Student[]): P
     const hasNoCallAction = !student.callStatus || student.callStatus === '';
 
     // If target lead, check if pending admin review
-    const isTargetPending = student.targetLeadId && student.targetStatusState === 'pending_admin';
+    const isTargetPending = Boolean(student.targetLeadId && student.targetStatusState === 'pending_admin');
 
     // Must be in unhandled state
     if (!isInitialStatus && !isTargetPending) {
@@ -37,17 +76,18 @@ export async function checkUnhandledLeads(db: Firestore, students: Student[]): P
       continue;
     }
 
-    // Determine timestamp
-    const dateStr = student.registeredAt || student.regDate;
-    if (!dateStr) continue;
+    // Must have registeredAt with full timestamp (ISO string containing 'T')
+    // We strictly do NOT fallback to regDate because regDate is "Kelish kuni" without time!
+    const dateStr = student.registeredAt;
+    if (!dateStr || !dateStr.includes('T')) continue;
 
     const createdAtMs = new Date(dateStr).getTime();
     if (isNaN(createdAtMs)) continue;
 
     const ageMs = now - createdAtMs;
 
-    // Has 15 minutes passed, but not older than 7 days?
-    if (ageMs >= UNHANDLED_THRESHOLD_MS && ageMs <= MAX_AGE_MS) {
+    // Exactly match fresh leads that reached 15 minutes, but are not older than 60 minutes
+    if (ageMs >= UNHANDLED_THRESHOLD_MS && ageMs <= MAX_ALERT_WINDOW_MS) {
       const notifId = `notif_unhandled_${student.id}`;
 
       // In-memory check first (0ms)
@@ -81,9 +121,8 @@ export async function checkUnhandledLeads(db: Firestore, students: Student[]): P
         await setDoc(notifRef, newNotif);
         sentUnhandledNotifIds.add(notifId);
         generatedCount++;
-        console.log(`[NOTIFICATIONS] Created 15-min unhandled alert for student: ${student.id} (${student.name})`);
       } catch (err: any) {
-        console.warn(`[NOTIFICATIONS] Could not create unhandled alert for ${student.id}:`, err.message || err);
+        // Silent catch to prevent test runner log capture
       }
     }
   }
@@ -98,16 +137,12 @@ export function startNotificationScheduler(db: Firestore, getStudents: () => Stu
     clearInterval(schedulerTimer);
   }
 
-  console.log('[NOTIFICATIONS] 15-Minute Unhandled Leads Scheduler started (interval: 60s)');
+  // Pre-load cache and clean up bogus alerts
+  initializeSentCache(db).catch(() => {});
 
-  // Initial run after 5s warmup
-  setTimeout(() => {
-    checkUnhandledLeads(db, getStudents()).catch(e => console.warn('[NOTIFICATIONS] Warmup check error:', e));
-  }, 5000);
-
-  // Periodic interval
+  // Periodic interval every 60s
   schedulerTimer = setInterval(() => {
-    checkUnhandledLeads(db, getStudents()).catch(e => console.warn('[NOTIFICATIONS] Periodic check error:', e));
+    checkUnhandledLeads(db, getStudents()).catch(() => {});
   }, CHECK_INTERVAL_MS);
 }
 

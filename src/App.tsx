@@ -592,16 +592,29 @@ export default function App() {
     return () => unsubscribe();
   }, [publicLinkSlug]);
 
-  // Automatic sync: Mavjud bo'lgan target lidlarini avtomatik Murojaatlar bazasiga biriktirish (dublikatsiz)
+  // Automatic sync: Mavjud bo'lgan target lidlarini avtomatik Murojaatlar bazasiga biriktirish va statuslarini sinxronlashtirish
   useEffect(() => {
     if (loading || targetologLeads.length === 0) return;
+
     const missingLeads = targetologLeads.filter(
       lead => !students.some(s => s.id === lead.id || s.targetLeadId === lead.id)
     );
-    if (missingLeads.length > 0) {
+
+    // Also check leads whose status in targetolog_leads does not match students table (e.g. 'Rad etdi' vs '🔴 Rad etdi')
+    const outOfSyncLeads = targetologLeads.filter(lead => {
+      const matched = students.find(s => s.id === lead.id || s.targetLeadId === lead.id);
+      if (!matched) return false;
+      if (lead.status === 'Rad etdi' && matched.status !== '🔴 Rad etdi') return true;
+      if (lead.status === 'Yangi' && matched.status === '🔴 Rad etdi') return true;
+      return false;
+    });
+
+    if (missingLeads.length > 0 || outOfSyncLeads.length > 0) {
       const batch = writeBatch(db);
+
       missingLeads.forEach(lead => {
         const isApproved = lead.status === 'O‘qishga qoldi' || lead.adminConfirmed;
+        const isRejected = lead.status === 'Rad etdi';
         const studentDoc: Record<string, any> = {
           id: lead.id,
           targetLeadId: lead.id,
@@ -615,9 +628,10 @@ export default function App() {
           regDate: lead.date || lead.createdAt?.split('T')[0] || new Date().toISOString().split('T')[0],
           registeredAt: lead.createdAt || new Date().toISOString(),
           source: 'Instagram',
-          status: '🟡 Yangi murojaat',
-          targetStatusState: isApproved ? 'ready_for_status' : 'pending_admin',
+          status: isRejected ? '🔴 Rad etdi' : (isApproved ? '🟢 O‘qishga qoldi' : '🟡 Yangi murojaat'),
+          targetStatusState: isApproved ? 'ready_for_status' : (isRejected ? 'status_assigned' : 'pending_admin'),
           adminConfirmed: !!isApproved,
+          callStatus: isRejected ? '🔴 Ko‘tarmadi' : undefined,
           branchId: lead.branchId || DEFAULT_BRANCH_ID,
           branchName: lead.branchName || DEFAULT_BRANCH_NAME,
           targetologistId: lead.targetologistId || '',
@@ -626,7 +640,24 @@ export default function App() {
         };
         batch.set(doc(db, 'students', lead.id), cleanFirestoreData(studentDoc));
       });
-      batch.commit().catch(e => console.warn("Auto-sync existing target leads error:", e));
+
+      outOfSyncLeads.forEach(lead => {
+        const studentRef = doc(db, 'students', lead.id);
+        if (lead.status === 'Rad etdi') {
+          batch.update(studentRef, {
+            status: '🔴 Rad etdi',
+            targetStatusState: 'status_assigned',
+            callStatus: '🔴 Ko‘tarmadi'
+          });
+        } else if (lead.status === 'Yangi') {
+          batch.update(studentRef, {
+            status: '🟡 Yangi murojaat',
+            targetStatusState: 'pending_admin'
+          });
+        }
+      });
+
+      batch.commit().catch(e => console.warn("Auto-sync target leads error:", e));
     }
   }, [targetologLeads, students, loading]);
 
@@ -1114,7 +1145,7 @@ export default function App() {
       const cleanedFields = cleanFirestoreData(fields);
       await updateDoc(doc(db, 'targetolog_leads', id), cleanedFields);
 
-      // If name, phone, subject, or branch changed, sync to student doc too
+      // If status, name, phone, subject, or branch changed, sync to student doc too
       const linkedStudent = students.find(s => s.id === id || s.targetLeadId === id);
       if (linkedStudent) {
         const studentSync: Partial<Student> = {};
@@ -1127,6 +1158,21 @@ export default function App() {
         if (fields.branchId) {
           studentSync.branchId = fields.branchId;
           studentSync.branchName = fields.branchName;
+        }
+        if (fields.status) {
+          if (fields.status === 'Rad etdi') {
+            studentSync.status = '🔴 Rad etdi';
+            studentSync.targetStatusState = 'status_assigned';
+            studentSync.callStatus = '🔴 Ko‘tarmadi';
+          } else if (fields.status === 'Yangi') {
+            studentSync.status = '🟡 Yangi murojaat';
+            studentSync.targetStatusState = 'pending_admin';
+          } else if (fields.status === 'Keyinroq keladi') {
+            studentSync.status = '⚪️ Keyinroq keladi';
+            studentSync.targetStatusState = 'status_assigned';
+          } else if (fields.status === 'Ko‘tarmadi') {
+            studentSync.callStatus = '🔴 Ko‘tarmadi';
+          }
         }
         if (Object.keys(studentSync).length > 0) {
           await updateDoc(doc(db, 'students', linkedStudent.id), cleanFirestoreData(studentSync));
@@ -1175,13 +1221,41 @@ export default function App() {
       }
       await updateDoc(doc(db, 'targetolog_leads', leadId), cleanFirestoreData(updateData));
 
-      // If call comment provided, also sync to student's callComment
+      // Directly sync to linked student document in students collection!
       const linkedStudent = students.find(s => s.id === leadId || s.targetLeadId === leadId);
-      if (linkedStudent && adminComment && adminComment.trim()) {
-        await updateDoc(doc(db, 'students', linkedStudent.id), {
-          callComment: adminComment.trim(),
-          callStatus: status === 'Ko‘tarmadi' ? '🔴 Ko‘tarmadi' : status === 'Rad etdi' ? '🔴 Ko‘tarmadi' : '🟡 Ochiq chiqdi'
-        });
+      const studentDocId = linkedStudent ? linkedStudent.id : leadId;
+      const studentRef = doc(db, 'students', studentDocId);
+
+      const studentSync: Partial<Student> = {};
+      if (status === 'Rad etdi') {
+        studentSync.status = '🔴 Rad etdi';
+        studentSync.targetStatusState = 'status_assigned';
+        studentSync.callStatus = '🔴 Ko‘tarmadi';
+      } else if (status === 'Yangi') {
+        studentSync.status = '🟡 Yangi murojaat';
+        studentSync.targetStatusState = 'pending_admin';
+      } else if (status === 'Keyinroq keladi') {
+        studentSync.status = '⚪️ Keyinroq keladi';
+        studentSync.targetStatusState = 'status_assigned';
+      } else if (status === 'Ko‘tarmadi') {
+        studentSync.callStatus = '🔴 Ko‘tarmadi';
+      }
+
+      if (adminComment && adminComment.trim()) {
+        studentSync.callComment = adminComment.trim();
+      }
+
+      if (linkedStudent) {
+        await updateDoc(studentRef, cleanFirestoreData(studentSync));
+      } else {
+        await setDoc(studentRef, cleanFirestoreData({
+          id: leadId,
+          targetLeadId: leadId,
+          status: status === 'Rad etdi' ? '🔴 Rad etdi' : '🟡 Yangi murojaat',
+          targetStatusState: status === 'Rad etdi' ? 'status_assigned' : 'pending_admin',
+          source: 'Instagram',
+          ...studentSync
+        }), { merge: true });
       }
 
       return true;
